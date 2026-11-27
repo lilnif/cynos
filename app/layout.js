@@ -1,19 +1,29 @@
 import './globals.css';
-import { Archivo_Black, Space_Grotesk } from 'next/font/google';
+import { Cairo, Syne, Plus_Jakarta_Sans, IBM_Plex_Mono } from 'next/font/google';
+import LangProvider from '@/components/LangProvider';
 
-const display = Archivo_Black({ weight: '400', subsets: ['latin'], variable: '--font-display' });
-const body = Space_Grotesk({ subsets: ['latin'], variable: '--font-body' });
+const ar = Cairo({ subsets: ['arabic', 'latin'], variable: '--font-ar', display: 'swap' });
+const display = Syne({ subsets: ['latin'], variable: '--font-display', display: 'swap' });
+const body = Plus_Jakarta_Sans({ subsets: ['latin'], variable: '--font-body', display: 'swap' });
+const mono = IBM_Plex_Mono({ weight: ['400', '500'], subsets: ['latin'], variable: '--font-mono', display: 'swap' });
 
 export const metadata = {
-  title: 'Vibe Store | Streetwear from Syria',
-  description: 'Streetwear made for Syrian streets. Cash on delivery across Syria.',
+  title: 'فايب ستور | Vibe Store',
+  description: 'ستريت وير صُنع لشوارع سوريا. الدفع عبر شام كاش أو عند الاستلام. Streetwear from Syria.',
 };
 export const viewport = { width: 'device-width', initialScale: 1 };
 
+// Runs before first paint so English visitors never see a right-to-left flash.
+const initLang = `try{if(localStorage.getItem('vibe-lang')==='en'){var d=document.documentElement;d.lang='en';d.dir='ltr'}}catch(e){}`;
+
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
-      <body className="bg-concrete font-body text-ink antialiased">{children}</body>
+    <html lang="ar" dir="rtl" suppressHydrationWarning
+      className={`${ar.variable} ${display.variable} ${body.variable} ${mono.variable}`}>
+      <head><script dangerouslySetInnerHTML={{ __html: initLang }} /></head>
+      <body className="bg-concrete font-body text-ink antialiased">
+        <LangProvider>{children}</LangProvider>
+      </body>
     </html>
   );
 }

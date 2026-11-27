@@ -1,40 +1,55 @@
 'use client';
-import { useState } from 'react';
-import { supabase, fmt } from '@/lib/supabase';
+import { useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { money } from '@/lib/i18n';
+import { LangSwitch, useLang } from '@/components/LangProvider';
 
+const SIZES = ['S', 'M', 'L', 'XL'];
 const WA = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER;
-const field = 'w-full border-2 border-ink bg-paper px-3 py-3 text-base outline-none focus:border-cobalt';
 
-const waLink = (o) =>
-  `https://wa.me/${WA}?text=${encodeURIComponent(
-    [
-      `Hi Vibe Store! I just placed order #${o.id.slice(0, 8).toUpperCase()}`,
-      ...o.items.map((i) => `- ${i.name}, size ${i.size}, qty ${i.qty}`),
-      `Delivery to ${o.city}: ${fmt(o.fee, o.cur)}`,
-      `Total (cash on delivery): ${fmt(o.total, o.cur)}`,
-      `Name: ${o.name}`,
-      `Phone: ${o.phone}`,
-      `Address: ${o.notes}`,
-    ].join('\n')
-  )}`;
+export default function Storefront({ products, zones, payment }) {
+  const { t, lang } = useLang();
+  const m = (n, c) => money(n, c, lang);
 
-export default function Storefront({ products, zones }) {
   const [cart, setCart] = useState([]);
   const [open, setOpen] = useState(false);
   const [zoneId, setZoneId] = useState('');
-  const [form, setForm] = useState({ name: '', phone: '', notes: '' });
+  const [method, setMethod] = useState('');
+  const [form, setForm] = useState({ name: '', phone: '', notes: '', ref: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [done, setDone] = useState(null);
+  const [zoom, setZoom] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [sizeF, setSizeF] = useState('');
+  const [onlyStock, setOnlyStock] = useState(false);
 
+  const methods = [payment?.sham_cash_enabled && 'sham_cash', (payment ? payment.cod_enabled : true) && 'cod'].filter(Boolean);
+  const active = methods.includes(method) ? method : methods.includes('cod') ? 'cod' : methods[0] || '';
   const zone = zones.find((z) => z.id === zoneId);
   const cur = cart[0]?.currency || 'SYP';
   const subtotal = cart.reduce((s, l) => s + l.price * l.qty, 0);
   const fee = zone ? Number(zone.fee) : 0;
+  const total = subtotal + fee;
   const count = cart.reduce((s, l) => s + l.qty, 0);
+  const shown = products.filter((p) => (!onlyStock || p.in_stock) && (!sizeF || p.sizes.includes(sizeF)));
+  const note = payment?.[`sham_cash_note_${lang}`] || payment?.[`sham_cash_note_${lang === 'ar' ? 'en' : 'ar'}`];
+  const acct = payment?.sham_cash_account;
+  const qr = payment?.sham_cash_qr_url;
+
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const upd = (i, patch) => setCart((c) => c.map((l, n) => (n === i ? { ...l, ...patch } : l)));
   const del = (i) => setCart((c) => c.filter((_, n) => n !== i));
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') { setZoom(false); setOpen(false); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  useEffect(() => {
+    document.body.style.overflow = open ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [open]);
 
   const add = (p) => {
     setCart((c) => {
@@ -47,143 +62,245 @@ export default function Storefront({ products, zones }) {
     setOpen(true);
   };
 
+  const copyAcct = () =>
+    navigator.clipboard?.writeText(acct).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
+
+  const waLink = (o) => {
+    const ref = `#${o.id.slice(0, 8).toUpperCase()}`;
+    const lines = [
+      t('wa_hello', { ref }),
+      ...o.items.map((i) => t('wa_item', i)),
+      t('wa_delivery', { city: o.city, fee: m(o.fee, o.cur) }),
+      t('wa_total', { total: m(o.total, o.cur) }),
+      t('wa_pay', { method: t(o.method === 'cod' ? 'pay_cod' : 'pay_sham') }),
+      o.method === 'sham_cash' && o.ref && t('wa_ref', { v: o.ref }),
+      t('wa_name', { v: o.name }), t('wa_phone', { v: o.phone }), t('wa_addr', { v: o.notes }),
+    ].filter(Boolean);
+    return `https://wa.me/${WA}?text=${encodeURIComponent(lines.join('\n'))}`;
+  };
+
   async function submit(e) {
     e.preventDefault();
     setErr('');
-    if (cart.some((l) => !l.size)) return setErr('Pick a size for every item.');
-    if (!zone) return setErr('Choose your city.');
+    if (!active) return setErr(t('no_pay'));
+    if (cart.some((l) => !l.size)) return setErr(t('err_size'));
+    if (!zone) return setErr(t('err_city'));
     setBusy(true);
     const id = crypto.randomUUID();
     const items = cart.map((l) => ({ id: l.id, name: l.name, size: l.size, qty: l.qty, price: l.price, currency: l.currency }));
     const { error } = await supabase.from('orders').insert({
       id, customer_name: form.name.trim(), phone: form.phone.trim(), city: zone.city_name,
-      address_notes: form.notes.trim(), items, delivery_fee: fee, total_price: subtotal + fee,
+      address_notes: form.notes.trim(), items, delivery_fee: fee, total_price: total,
+      payment_method: active, payment_reference: active === 'sham_cash' ? form.ref.trim() || null : null,
     });
     setBusy(false);
     if (error) {
-      return setErr(error.message.includes('Invalid items')
-        ? 'An item just sold out. Refresh the page and try again.'
-        : 'Could not place your order. Check your connection and try again.');
+      return setErr(error.message.includes('Invalid items') ? t('err_sold')
+        : error.message.includes('Payment method') ? t('err_pay') : t('err_generic'));
     }
-    setDone({ id, items, fee, cur, total: subtotal + fee, city: zone.city_name, ...form });
+    setDone({ id, items, fee, cur, total, city: zone.city_name, method: active, ...form });
     setCart([]);
   }
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b-2 border-ink bg-concrete px-4 py-3 md:px-8">
-        <h1 className="font-display text-2xl">Vibe Store</h1>
-        <button onClick={() => setOpen(true)} className="border-2 border-ink bg-ink px-4 py-2 font-semibold text-paper">
-          Cart ({count})
-        </button>
+      <header className="sticky top-0 z-30 border-b border-ink/15 bg-concrete/85 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 md:px-8">
+          <p className="font-display text-2xl font-extrabold">{t('brand')}</p>
+          <div className="flex items-center gap-2">
+            <LangSwitch />
+            <button onClick={() => setOpen(true)} className="relative rounded-full bg-ink px-4 py-2 font-semibold text-paper transition hover:bg-cobalt">
+              {t('cart')}
+              {count > 0 && <span className="ms-2 rounded-full bg-paper px-2 py-0.5 text-xs text-ink">{count}</span>}
+            </button>
+          </div>
+        </div>
       </header>
 
-      <section className="px-4 pb-8 pt-10 md:px-8 md:pt-16">
-        <p className="max-w-4xl font-display text-5xl leading-[0.95] md:text-8xl">Streetwear made for Syrian streets.</p>
-        <p className="mt-5 max-w-md text-lg">Pay in cash when your order arrives. Choose your city at checkout.</p>
+      <section className="mx-auto max-w-7xl px-4 pb-6 pt-10 md:px-8 md:pt-20">
+        <h1 className="max-w-4xl font-display text-[2.6rem] font-extrabold leading-[1.15] md:text-7xl md:leading-[1.1]">{t('hero_title')}</h1>
+        <p className="mt-5 max-w-xl text-lg text-ink/75">{t('hero_sub')}</p>
+        <a href="#shop" className="btn mt-7">{t('hero_cta')}</a>
+        <dl className="card mt-10 grid sm:grid-cols-3">
+          {[1, 2, 3].map((n) => (
+            <div key={n} className="border-t border-ink/15 p-4 first:border-t-0 sm:border-t-0 sm:border-s sm:first:border-s-0">
+              <dt className="font-semibold">{t(`perk${n}_t`)}</dt>
+              <dd className="mt-1 text-sm text-ink/70">{t(`perk${n}_d`)}</dd>
+            </div>
+          ))}
+        </dl>
       </section>
 
-      {products.length === 0 && <p className="px-4 pb-16 md:px-8">The next drop is on its way. Check back soon.</p>}
-      <main className="grid grid-cols-2 gap-3 px-4 pb-16 md:grid-cols-3 md:gap-4 md:px-8 lg:grid-cols-4">
-        {products.map((p) => (
-          <article key={p.id} className="flex flex-col border-2 border-ink bg-paper">
-            <div className="relative aspect-[3/4] bg-concrete">
+      <div id="shop" className="mx-auto flex max-w-7xl scroll-mt-20 flex-wrap items-center gap-2 px-4 pb-4 pt-8 md:px-8">
+        <span className="me-1 text-sm font-semibold text-ink/60">{t('filter_size')}</span>
+        {['', ...SIZES].map((s) => (
+          <button key={s || 'all'} className="pill" aria-pressed={sizeF === s} onClick={() => setSizeF(s)}>{s || t('filter_all')}</button>
+        ))}
+        <span className="flex-1" />
+        <button className="pill" aria-pressed={onlyStock} onClick={() => setOnlyStock((v) => !v)}>{t('filter_stock')}</button>
+      </div>
+
+      {products.length === 0 && <p className="mx-auto max-w-7xl px-4 pb-16 md:px-8">{t('empty_shop')}</p>}
+      {products.length > 0 && shown.length === 0 && <p className="mx-auto max-w-7xl px-4 pb-16 md:px-8">{t('no_match')}</p>}
+      <main className="mx-auto grid max-w-7xl grid-cols-2 gap-3 px-4 pb-28 md:grid-cols-3 md:gap-5 md:px-8 md:pb-20 lg:grid-cols-4">
+        {shown.map((p) => (
+          <article key={p.id} className="group card flex flex-col overflow-hidden transition duration-300 hover:-translate-y-0.5 hover:shadow-lift">
+            <div className="relative aspect-[4/5] overflow-hidden bg-concrete">
               {p.image_url && (
                 <img src={p.image_url} alt={p.name} loading="lazy"
-                  className={`h-full w-full object-cover ${p.in_stock ? '' : 'opacity-50 grayscale'}`} />
+                  className={`h-full w-full object-cover transition duration-500 group-hover:scale-105 ${p.in_stock ? '' : 'opacity-55 grayscale'}`} />
               )}
               {!p.in_stock && (
-                <span className="absolute left-2 top-2 bg-ink px-2 py-1 text-sm font-semibold text-paper">Sold Out</span>
+                <span className="absolute start-2 top-2 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-paper">{t('sold_out')}</span>
               )}
             </div>
-            <div className="flex flex-1 flex-col gap-2 p-3">
-              <h2 className="font-semibold leading-tight">{p.name}</h2>
-              <p className="font-display">{fmt(p.price, p.currency)}</p>
-              <div className="flex flex-wrap gap-1">
-                {p.sizes.map((s) => <span key={s} className="border border-ink px-1.5 text-xs font-semibold">{s}</span>)}
-              </div>
-              <button onClick={() => add(p)} disabled={!p.in_stock}
-                className="mt-auto bg-cobalt py-2.5 font-semibold text-paper disabled:bg-neutral-400">
-                {p.in_stock ? 'Add to cart' : 'Sold out'}
+            <div className="flex flex-1 flex-col gap-2.5 p-3.5">
+              <h2 className="line-clamp-2 font-semibold leading-snug">{p.name}</h2>
+              <p className="font-display text-lg font-bold">{m(p.price, p.currency)}</p>
+              <ul aria-label={t('sizes')} className="flex flex-wrap gap-1">
+                {p.sizes.map((s) => <li key={s} className="rounded border border-ink/20 px-1.5 py-0.5 text-xs font-semibold">{s}</li>)}
+              </ul>
+              <button onClick={() => add(p)} disabled={!p.in_stock} className="btn mt-auto">
+                {p.in_stock ? t('add') : t('sold_out')}
               </button>
             </div>
           </article>
         ))}
       </main>
 
-      <div className={`fixed inset-0 z-40 ${open ? '' : 'pointer-events-none'}`}>
-        <div onClick={() => setOpen(false)}
-          className={`absolute inset-0 bg-ink/50 transition-opacity ${open ? 'opacity-100' : 'opacity-0'}`} />
-        <aside aria-hidden={!open}
-          className={`absolute right-0 top-0 flex h-full w-full max-w-md flex-col border-l-2 border-ink bg-concrete transition-transform duration-300 ${open ? 'translate-x-0' : 'translate-x-full'}`}>
-          <div className="flex items-center justify-between border-b-2 border-ink p-4">
-            <h2 className="font-display text-xl">Your cart</h2>
-            <button onClick={() => setOpen(false)} aria-label="Close cart" className="px-2 text-3xl leading-none">×</button>
+      {count > 0 && !open && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-ink/15 bg-paper/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
+          <button onClick={() => setOpen(true)} className="btn w-full justify-between">
+            <span>{t('view_cart')} ({count})</span><span>{m(subtotal, cur)}</span>
+          </button>
+        </div>
+      )}
+
+      <div className={`fixed inset-0 z-40 transition-[visibility] duration-300 ${open ? 'visible' : 'invisible'}`}>
+        <div onClick={() => setOpen(false)} className={`absolute inset-0 bg-ink/50 transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0'}`} />
+        <aside role="dialog" aria-modal="true" aria-label={t('cart_title')}
+          className={`absolute end-0 top-0 flex h-full w-full max-w-md flex-col border-s border-ink/15 bg-concrete shadow-lift transition-transform duration-300 ${open ? 'translate-x-0' : 'ltr:translate-x-full rtl:-translate-x-full'}`}>
+          <div className="flex items-center justify-between border-b border-ink/15 p-4">
+            <h2 className="font-display text-xl font-extrabold">{t('cart_title')}</h2>
+            <button onClick={() => setOpen(false)} aria-label={t('close')} className="rounded-full px-3 py-1 text-2xl leading-none transition hover:bg-ink/10">×</button>
           </div>
 
           {done ? (
             <div className="space-y-4 overflow-y-auto p-4">
-              <h3 className="font-display text-2xl">Order placed</h3>
-              <p>Order #{done.id.slice(0, 8).toUpperCase()} is saved. Pay {fmt(done.total, done.cur)} in cash on delivery.
-                Confirm on WhatsApp so we can start preparing it.</p>
+              <h3 className="font-display text-2xl font-extrabold">{t('done_title')}</h3>
+              <p className="font-mono text-sm" dir="ltr">#{done.id.slice(0, 8).toUpperCase()}</p>
+              <p>{t(done.method === 'cod' ? 'done_cod' : 'done_sham', { ref: `#${done.id.slice(0, 8).toUpperCase()}`, total: m(done.total, done.cur) })}</p>
               <a href={waLink(done)} target="_blank" rel="noopener noreferrer"
-                className="block bg-[#25D366] py-3 text-center font-semibold text-ink">Confirm Order on WhatsApp</a>
-              <button onClick={() => { setDone(null); setOpen(false); }} className="underline">Keep shopping</button>
+                className="block rounded-lg bg-[#25D366] py-3 text-center font-semibold text-ink transition hover:brightness-95">{t('wa_btn')}</a>
+              <button onClick={() => { setDone(null); setOpen(false); }} className="underline">{t('keep')}</button>
             </div>
           ) : cart.length === 0 ? (
-            <p className="p-4">Your cart is empty. Add something from the shop.</p>
+            <p className="p-4">{t('cart_empty')}</p>
           ) : (
             <>
-              <form id="checkout" onSubmit={submit} className="flex-1 space-y-4 overflow-y-auto p-4">
-                {cart.map((l, i) => (
-                  <div key={i} className="flex gap-3 border-2 border-ink bg-paper p-2">
-                    {l.image_url && <img src={l.image_url} alt="" className="h-24 w-20 object-cover" />}
-                    <div className="flex-1 text-sm">
-                      <div className="flex justify-between gap-2">
-                        <b>{l.name}</b>
-                        <button type="button" onClick={() => del(i)} aria-label={`Remove ${l.name}`} className="px-1 text-xl leading-none">×</button>
-                      </div>
-                      <div className="my-1.5 flex flex-wrap gap-1.5">
-                        {l.sizes.map((s) => (
-                          <button type="button" key={s} onClick={() => upd(i, { size: s })} aria-pressed={l.size === s}
-                            className={`min-w-10 border-2 border-ink px-2 py-1 font-semibold ${l.size === s ? 'bg-ink text-paper' : ''}`}>{s}</button>
-                        ))}
-                      </div>
-                      {!l.size && <p className="text-cobalt">Pick a size</p>}
-                      <div className="mt-1 flex items-center justify-between">
-                        <span className="flex items-center gap-2">
-                          <button type="button" aria-label="Fewer" onClick={() => upd(i, { qty: Math.max(1, l.qty - 1) })} className="border-2 border-ink px-2">−</button>
-                          {l.qty}
-                          <button type="button" aria-label="More" onClick={() => upd(i, { qty: Math.min(10, l.qty + 1) })} className="border-2 border-ink px-2">+</button>
-                        </span>
-                        <b>{fmt(l.price * l.qty, l.currency)}</b>
+              <form id="checkout" onSubmit={submit} className="flex-1 space-y-5 overflow-y-auto p-4">
+                <div className="space-y-3">
+                  {cart.map((l, i) => (
+                    <div key={i} className="card flex gap-3 p-2.5">
+                      {l.image_url && <img src={l.image_url} alt="" className="h-24 w-20 rounded-lg object-cover" />}
+                      <div className="flex-1 text-sm">
+                        <div className="flex justify-between gap-2">
+                          <b>{l.name}</b>
+                          <button type="button" onClick={() => del(i)} aria-label={t('remove', { name: l.name })} className="px-1 text-xl leading-none">×</button>
+                        </div>
+                        <div className="my-2 flex flex-wrap gap-1.5">
+                          {l.sizes.map((s) => (
+                            <button type="button" key={s} onClick={() => upd(i, { size: s })} aria-pressed={l.size === s} className="pill !px-3 !py-1">{s}</button>
+                          ))}
+                        </div>
+                        {!l.size && <p className="text-cobalt">{t('pick_size')}</p>}
+                        <div className="mt-1 flex items-center justify-between">
+                          <span className="flex items-center gap-2">
+                            <button type="button" aria-label={t('fewer')} onClick={() => upd(i, { qty: Math.max(1, l.qty - 1) })} className="btn-ghost !px-2.5 !py-0.5">−</button>
+                            <span className="w-5 text-center">{l.qty}</span>
+                            <button type="button" aria-label={t('more')} onClick={() => upd(i, { qty: Math.min(10, l.qty + 1) })} className="btn-ghost !px-2.5 !py-0.5">+</button>
+                          </span>
+                          <b>{m(l.price * l.qty, l.currency)}</b>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-                <input className={field} placeholder="Full name" required value={form.name} onChange={set('name')} autoComplete="name" />
-                <input className={field} placeholder="Phone number" type="tel" inputMode="tel" required minLength={8}
-                  value={form.phone} onChange={set('phone')} autoComplete="tel" />
-                <select className={field} required value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
-                  <option value="">Choose your city</option>
-                  {zones.map((z) => <option key={z.id} value={z.id}>{z.city_name} ({fmt(z.fee, cur)})</option>)}
-                </select>
-                <textarea className={field} rows={3} required placeholder="Neighborhood and address"
-                  value={form.notes} onChange={set('notes')} />
+                  ))}
+                </div>
+
+                <fieldset className="space-y-3">
+                  <legend className="mb-3 font-display font-extrabold">{t('sec_delivery')}</legend>
+                  <input className="field" placeholder={t('name')} required value={form.name} onChange={set('name')} autoComplete="name" />
+                  <input className="field" placeholder={t('phone')} type="tel" inputMode="tel" required minLength={8} dir="ltr"
+                    style={{ textAlign: 'start' }} value={form.phone} onChange={set('phone')} autoComplete="tel" />
+                  <select className="field" required value={zoneId} onChange={(e) => setZoneId(e.target.value)}>
+                    <option value="">{t('city_ph')}</option>
+                    {zones.map((z) => <option key={z.id} value={z.id}>{z.city_name} ({m(z.fee, cur)})</option>)}
+                  </select>
+                  <textarea className="field" rows={3} required placeholder={t('address')} value={form.notes} onChange={set('notes')} />
+                </fieldset>
+
+                <fieldset className="space-y-3">
+                  <legend className="mb-3 font-display font-extrabold">{t('sec_payment')}</legend>
+                  {methods.length === 0 && <p>{t('no_pay')}</p>}
+                  {methods.map((k) => (
+                    <label key={k} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${active === k ? 'border-ink bg-paper shadow-lift' : 'border-ink/20 hover:border-ink/50'}`}>
+                      <input type="radio" name="pay" value={k} checked={active === k} onChange={() => setMethod(k)} className="mt-1 h-4 w-4 accent-cobalt" />
+                      <span>
+                        <b className="block">{t(k === 'cod' ? 'pay_cod' : 'pay_sham')}</b>
+                        <span className="text-sm text-ink/65">{t(k === 'cod' ? 'pay_cod_d' : 'pay_sham_d')}</span>
+                      </span>
+                    </label>
+                  ))}
+
+                  {active === 'sham_cash' && (
+                    <div className="space-y-3 rounded-xl border border-cobalt/30 bg-cobalt/5 p-3 text-sm">
+                      <p>{t('sham_steps')}</p>
+                      {acct && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-paper p-2.5">
+                          <div className="min-w-0">
+                            <p className="text-xs text-ink/60">{t('account')}</p>
+                            <p dir="ltr" className="truncate text-start font-mono text-base">{acct}</p>
+                          </div>
+                          <button type="button" onClick={copyAcct} className="btn-ghost shrink-0 !py-1.5 text-sm">{copied ? t('copied') : t('copy')}</button>
+                        </div>
+                      )}
+                      {qr && (
+                        <button type="button" onClick={() => setZoom(true)} aria-label={t('enlarge')}
+                          className="relative mx-auto block w-40 overflow-hidden rounded-lg border border-ink/15 bg-white p-2">
+                          <img src={qr} alt={t('qr_alt')} className="w-full" />
+                          <span className="absolute inset-x-0 bottom-0 bg-ink/80 py-1 text-center text-xs text-paper">{t('enlarge')}</span>
+                        </button>
+                      )}
+                      {note && <p className="whitespace-pre-line text-ink/70">{note}</p>}
+                      <input className="field font-mono" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('ref_label')} value={form.ref} onChange={set('ref')} />
+                      <p className="font-semibold">{t('send_exact', { total: m(total, cur) })}</p>
+                    </div>
+                  )}
+                  {active === 'cod' && (
+                    <p className="rounded-xl border border-ink/15 bg-paper p-3 text-sm">{t('cod_note', { total: m(total, cur) })}</p>
+                  )}
+                </fieldset>
               </form>
-              <div className="space-y-1 border-t-2 border-ink bg-paper p-4">
-                <p className="flex justify-between"><span>Items</span><span>{fmt(subtotal, cur)}</span></p>
-                <p className="flex justify-between"><span>Delivery</span><span>{zone ? fmt(fee, cur) : 'Choose a city'}</span></p>
-                <p className="flex justify-between font-display text-xl"><span>Total</span><span>{fmt(subtotal + fee, cur)}</span></p>
+
+              <div className="space-y-1 border-t border-ink/15 bg-paper p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <p className="flex justify-between"><span>{t('items')}</span><span>{m(subtotal, cur)}</span></p>
+                <p className="flex justify-between"><span>{t('delivery')}</span><span>{zone ? m(fee, cur) : t('pick_city')}</span></p>
+                <p className="flex justify-between font-display text-xl font-extrabold"><span>{t('total')}</span><span>{m(total, cur)}</span></p>
                 {err && <p role="alert" className="text-cobalt">{err}</p>}
-                <button form="checkout" disabled={busy} className="mt-2 w-full bg-cobalt py-3 font-semibold text-paper disabled:opacity-50">
-                  {busy ? 'Placing order…' : 'Place order, pay on delivery'}
-                </button>
+                <button form="checkout" disabled={busy || !active} className="btn mt-2 w-full">{busy ? t('placing') : t('place_order')}</button>
               </div>
             </>
           )}
         </aside>
       </div>
+
+      {zoom && qr && (
+        <div onClick={() => setZoom(false)} role="dialog" aria-modal="true" aria-label={t('qr_alt')}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/85 p-6">
+          <img src={qr} alt={t('qr_alt')} className="max-h-[80vh] max-w-full rounded-xl bg-white p-3" />
+          <button onClick={() => setZoom(false)} aria-label={t('close')} className="absolute end-4 top-4 rounded-full bg-paper px-4 py-2 text-2xl leading-none">×</button>
+        </div>
+      )}
     </>
   );
 }

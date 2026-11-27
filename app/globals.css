@@ -1,4 +1,19 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+html { scroll-behavior: smooth; }
 :focus-visible { outline: 3px solid #2a3bff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+@layer components {
+  .card { @apply rounded-xl border border-ink/15 bg-paper; }
+  .field { @apply w-full rounded-lg border border-ink/20 bg-paper px-3.5 py-3 text-base outline-none transition focus:border-cobalt focus:ring-2 focus:ring-cobalt/20; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-cobalt px-4 py-3 font-semibold text-paper transition hover:bg-ink active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-cobalt; }
+  .btn-ghost { @apply inline-flex items-center justify-center rounded-lg border border-ink/25 px-4 py-2.5 font-semibold transition hover:border-ink hover:bg-ink hover:text-paper active:scale-[.98]; }
+  .pill { @apply min-w-10 rounded-full border border-ink/25 px-3.5 py-1.5 text-sm font-semibold transition hover:border-ink; }
+  .pill[aria-pressed='true'] { @apply border-ink bg-ink text-paper; }
+}

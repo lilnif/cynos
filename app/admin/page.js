@@ -1,14 +1,16 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
-import { supabase, fmt } from '@/lib/supabase';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { money } from '@/lib/i18n';
+import { LangSwitch, useLang } from '@/components/LangProvider';
 
 const STATUSES = ['pending', 'confirmed', 'delivered', 'cancelled'];
 const SIZES = ['S', 'M', 'L', 'XL'];
 const BUCKET = 'product-images';
-const inp = 'w-full border-2 border-ink bg-paper px-3 py-2.5 text-base outline-none focus:border-cobalt';
-const btn = 'border-2 border-ink bg-cobalt px-4 py-2.5 font-semibold text-paper disabled:opacity-50';
-const card = 'border-2 border-ink bg-paper p-3';
+const QR_BUCKET = 'payment-assets';
 const fail = (error) => { if (error) alert(error.message); return error; };
+const DEFAULTS = { id: 1, sham_cash_enabled: true, cod_enabled: true, sham_cash_qr_url: null,
+  sham_cash_account: '', sham_cash_note_ar: '', sham_cash_note_en: '' };
 
 async function shrink(file) {
   try {
@@ -35,48 +37,57 @@ export default function Admin() {
 }
 
 function Login() {
+  const { t } = useLang();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState('');
   const submit = async (e) => {
     e.preventDefault();
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) setErr('Wrong email or password.');
+    if (error) setErr(t('wrong'));
   };
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-4">
-      <h1 className="font-display text-3xl">Vibe Store admin</h1>
-      <form onSubmit={submit} className="space-y-3">
-        <input className={inp} type="email" placeholder="Email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-        <input className={inp} type="password" placeholder="Password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="font-display text-2xl font-extrabold">{t('adm_title')}</h1>
+        <LangSwitch />
+      </div>
+      <form onSubmit={submit} className="card space-y-3 p-4">
+        <input className="field" type="email" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('email')} autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className="field" type="password" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('password')} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         {err && <p role="alert" className="text-cobalt">{err}</p>}
-        <button className={`${btn} w-full`}>Sign in</button>
+        <button className="btn w-full">{t('sign_in')}</button>
       </form>
     </main>
   );
 }
 
 function Dashboard() {
+  const { t } = useLang();
   const [tab, setTab] = useState('orders');
-  const tabs = [['orders', 'Orders'], ['products', 'Products'], ['delivery', 'Delivery fees']];
+  const tabs = [['orders', 'tab_orders'], ['products', 'tab_products'], ['delivery', 'tab_delivery'], ['payments', 'tab_payments']];
   return (
     <main className="mx-auto max-w-3xl p-4">
-      <div className="mb-4 flex items-center justify-between">
-        <h1 className="font-display text-2xl">Vibe Store admin</h1>
-        <button onClick={() => supabase.auth.signOut()} className="underline">Sign out</button>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-display text-2xl font-extrabold">{t('adm_title')}</h1>
+        <div className="flex items-center gap-3">
+          <LangSwitch />
+          <button onClick={() => supabase.auth.signOut()} className="underline">{t('sign_out')}</button>
+        </div>
       </div>
-      <nav className="mb-4 grid grid-cols-3 gap-2">
-        {tabs.map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)}
-            className={`border-2 border-ink py-2.5 font-semibold ${tab === k ? 'bg-ink text-paper' : 'bg-paper'}`}>{l}</button>
+      <nav className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {tabs.map(([k, label]) => (
+          <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k}
+            className={`rounded-lg border py-2.5 font-semibold transition ${tab === k ? 'border-ink bg-ink text-paper' : 'border-ink/20 bg-paper hover:border-ink'}`}>{t(label)}</button>
         ))}
       </nav>
-      {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : <Delivery />}
+      {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : tab === 'delivery' ? <Delivery /> : <Payments />}
     </main>
   );
 }
 
 function Orders() {
+  const { t, lang } = useLang();
   const [rows, setRows] = useState(null);
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200);
@@ -89,30 +100,34 @@ function Orders() {
     if (fail(error)) return;
     setRows((r) => r.map((o) => (o.id === id ? { ...o, status } : o)));
   };
-  if (!rows) return <p>Loading…</p>;
+  if (!rows) return <p>{t('loading')}</p>;
   return (
     <div className="space-y-3">
-      <button onClick={load} className="underline">Refresh</button>
-      {rows.length === 0 && <p>No orders yet. New orders show up here.</p>}
+      <button onClick={load} className="underline">{t('refresh')}</button>
+      {rows.length === 0 && <p>{t('no_orders')}</p>}
       {rows.map((o) => {
         const cur = o.items[0]?.currency;
+        const sham = o.payment_method === 'sham_cash';
         return (
-          <article key={o.id} className={card}>
-            <div className="flex justify-between text-sm">
-              <b>#{o.id.slice(0, 8).toUpperCase()}</b>
-              <span>{new Date(o.created_at).toLocaleString()}</span>
+          <article key={o.id} className="card p-3.5">
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <b className="font-mono" dir="ltr">#{o.id.slice(0, 8).toUpperCase()}</b>
+              <span dir="ltr">{new Date(o.created_at).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : undefined)}</span>
             </div>
             <p className="mt-1 font-semibold">{o.customer_name}</p>
-            <a href={`tel:${o.phone}`} className="text-cobalt underline">{o.phone}</a>
+            <a href={`tel:${o.phone}`} dir="ltr" className="text-cobalt underline">{o.phone}</a>
             <p>{o.city}: {o.address_notes}</p>
-            <ul className="my-2 border-y border-ink py-2">
-              {o.items.map((i, k) => <li key={k}>{i.qty} × {i.name}, size {i.size}</li>)}
+            <ul className="my-2 border-y border-ink/15 py-2">
+              {o.items.map((i, k) => <li key={k}>{t('qty_size', i)}</li>)}
             </ul>
-            <p>Delivery {fmt(o.delivery_fee, cur)}. <b>Total {fmt(o.total_price, cur)}</b></p>
+            <p>{t('deliv_line', { fee: money(o.delivery_fee, cur, lang) })}. <b>{t('total_line', { total: money(o.total_price, cur, lang) })}</b></p>
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${sham ? 'border-cobalt text-cobalt' : 'border-ink/30'}`}>{t(sham ? 'pay_sham' : 'pay_cod')}</span>
+              {sham && o.payment_reference && <span>{t('ref_short')}: <span className="font-mono" dir="ltr">{o.payment_reference}</span></span>}
+            </p>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               {STATUSES.map((s) => (
-                <button key={s} onClick={() => setStatus(o.id, s)} aria-pressed={o.status === s}
-                  className={`border-2 border-ink py-2 text-sm font-semibold capitalize ${o.status === s ? 'bg-ink text-paper' : ''}`}>{s}</button>
+                <button key={s} onClick={() => setStatus(o.id, s)} aria-pressed={o.status === s} className="pill">{t(`st_${s}`)}</button>
               ))}
             </div>
           </article>
@@ -123,6 +138,7 @@ function Orders() {
 }
 
 function Products() {
+  const { t } = useLang();
   const [rows, setRows] = useState([]);
   const [f, setF] = useState({ name: '', description: '', price: '', currency: 'SYP', sizes: [...SIZES], in_stock: true });
   const [file, setFile] = useState(null);
@@ -138,7 +154,7 @@ function Products() {
 
   async function add(e) {
     e.preventDefault();
-    if (!f.sizes.length) return alert('Pick at least one size.');
+    if (!f.sizes.length) return alert(t('one_size'));
     setBusy(true);
     let image_url = null;
     if (file) {
@@ -161,27 +177,26 @@ function Products() {
 
   return (
     <div className="space-y-4">
-      <form onSubmit={add} className={`${card} space-y-3`}>
-        <h2 className="font-display text-lg">Add product</h2>
-        <input className={inp} placeholder="Name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <textarea className={inp} rows={2} placeholder="Description" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+      <form onSubmit={add} className="card space-y-3 p-4">
+        <h2 className="font-display text-lg font-extrabold">{t('add_product')}</h2>
+        <input className="field" placeholder={t('name_ph')} required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <textarea className="field" rows={2} placeholder={t('desc_ph')} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
         <div className="grid grid-cols-2 gap-2">
-          <input className={inp} type="number" min="0" step="any" inputMode="decimal" placeholder="Price" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
-          <select className={inp} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>
+          <input className="field" type="number" min="0" step="any" inputMode="decimal" placeholder={t('price')} required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
+          <select className="field" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>
             <option>SYP</option><option>USD</option>
           </select>
         </div>
         <div className="flex flex-wrap gap-2">
           {SIZES.map((s) => (
-            <button type="button" key={s} onClick={() => toggle(s)} aria-pressed={f.sizes.includes(s)}
-              className={`min-w-12 border-2 border-ink py-2 font-semibold ${f.sizes.includes(s) ? 'bg-ink text-paper' : ''}`}>{s}</button>
+            <button type="button" key={s} onClick={() => toggle(s)} aria-pressed={f.sizes.includes(s)} className="pill">{s}</button>
           ))}
         </div>
         <label className="flex items-center gap-2">
-          <input type="checkbox" className="h-5 w-5" checked={f.in_stock} onChange={(e) => setF({ ...f, in_stock: e.target.checked })} /> In stock
+          <input type="checkbox" className="h-5 w-5 accent-cobalt" checked={f.in_stock} onChange={(e) => setF({ ...f, in_stock: e.target.checked })} /> {t('in_stock')}
         </label>
         <input key={fileKey} type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full" />
-        <button disabled={busy} className={`${btn} w-full`}>{busy ? 'Saving…' : 'Add product'}</button>
+        <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('add_product')}</button>
       </form>
       {rows.map((p) => <ProductRow key={p.id} p={p} reload={load} />)}
     </div>
@@ -189,10 +204,11 @@ function Products() {
 }
 
 function ProductRow({ p, reload }) {
+  const { t } = useLang();
   const [price, setPrice] = useState(p.price);
   const patch = async (v) => { fail((await supabase.from('products').update(v).eq('id', p.id)).error); reload(); };
   const remove = async () => {
-    if (!confirm(`Delete ${p.name}?`)) return;
+    if (!confirm(t('confirm_del', { name: p.name }))) return;
     const { error } = await supabase.from('products').delete().eq('id', p.id);
     if (fail(error)) return;
     const path = p.image_url?.split(`/${BUCKET}/`)[1];
@@ -200,20 +216,19 @@ function ProductRow({ p, reload }) {
     reload();
   };
   return (
-    <article className={`${card} flex gap-3`}>
-      {p.image_url && <img src={p.image_url} alt="" className="h-24 w-20 object-cover" />}
+    <article className="card flex gap-3 p-3">
+      {p.image_url && <img src={p.image_url} alt="" className="h-24 w-20 rounded-lg object-cover" />}
       <div className="min-w-0 flex-1 space-y-2">
-        <p className="truncate font-semibold">{p.name} <span className="font-normal">({p.sizes.join(', ')})</span></p>
+        <p className="truncate font-semibold">{p.name} <span className="font-normal text-ink/60" dir="ltr">({p.sizes.join(', ')})</span></p>
         <div className="flex gap-2">
-          <input className={inp} type="number" min="0" step="any" inputMode="decimal" aria-label="Price" value={price} onChange={(e) => setPrice(e.target.value)} />
-          <button onClick={() => patch({ price: Number(price) })} className={btn}>Save</button>
+          <input className="field !py-2" type="number" min="0" step="any" inputMode="decimal" aria-label={t('price')} value={price} onChange={(e) => setPrice(e.target.value)} />
+          <button onClick={() => patch({ price: Number(price) })} className="btn !py-2">{t('save')}</button>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => patch({ in_stock: !p.in_stock })}
-            className={`flex-1 border-2 border-ink py-2 font-semibold ${p.in_stock ? '' : 'bg-ink text-paper'}`}>
-            {p.in_stock ? 'In stock' : 'Out of stock'}
+          <button onClick={() => patch({ in_stock: !p.in_stock })} aria-pressed={!p.in_stock} className="pill flex-1">
+            {p.in_stock ? t('in_stock') : t('out_stock')}
           </button>
-          <button onClick={remove} className="border-2 border-ink px-4 py-2 font-semibold">Delete</button>
+          <button onClick={remove} className="btn-ghost !py-1.5">{t('del')}</button>
         </div>
       </div>
     </article>
@@ -221,6 +236,7 @@ function ProductRow({ p, reload }) {
 }
 
 function Delivery() {
+  const { t } = useLang();
   const [rows, setRows] = useState([]);
   const [city, setCity] = useState('');
   const [fee, setFee] = useState('');
@@ -238,18 +254,19 @@ function Delivery() {
   };
   return (
     <div className="space-y-3">
-      <form onSubmit={add} className={`${card} grid gap-2 sm:grid-cols-[1fr_9rem_auto]`}>
-        <input className={inp} placeholder="City (e.g. Damascus)" required value={city} onChange={(e) => setCity(e.target.value)} />
-        <input className={inp} type="number" min="0" step="any" inputMode="decimal" placeholder="Fee" required value={fee} onChange={(e) => setFee(e.target.value)} />
-        <button className={btn}>Add city</button>
+      <form onSubmit={add} className="card grid gap-2 p-3 sm:grid-cols-[1fr_9rem_auto]">
+        <input className="field" placeholder={t('city_new')} required value={city} onChange={(e) => setCity(e.target.value)} />
+        <input className="field" type="number" min="0" step="any" inputMode="decimal" placeholder={t('fee')} required value={fee} onChange={(e) => setFee(e.target.value)} />
+        <button className="btn">{t('add_city')}</button>
       </form>
-      {rows.length === 0 && <p>No cities yet. Customers can only check out after you add one.</p>}
+      {rows.length === 0 && <p>{t('no_cities')}</p>}
       {rows.map((z) => <ZoneRow key={z.id} z={z} reload={load} />)}
     </div>
   );
 }
 
 function ZoneRow({ z, reload }) {
+  const { t } = useLang();
   const [name, setName] = useState(z.city_name);
   const [fee, setFee] = useState(z.fee);
   const save = async () => {
@@ -257,16 +274,94 @@ function ZoneRow({ z, reload }) {
     reload();
   };
   const remove = async () => {
-    if (!confirm(`Delete ${z.city_name}?`)) return;
+    if (!confirm(t('confirm_del', { name: z.city_name }))) return;
     fail((await supabase.from('delivery_zones').delete().eq('id', z.id)).error);
     reload();
   };
   return (
-    <div className={`${card} grid gap-2 sm:grid-cols-[1fr_9rem_auto_auto]`}>
-      <input className={inp} aria-label="City" value={name} onChange={(e) => setName(e.target.value)} />
-      <input className={inp} type="number" min="0" step="any" inputMode="decimal" aria-label="Fee" value={fee} onChange={(e) => setFee(e.target.value)} />
-      <button onClick={save} className={btn}>Save</button>
-      <button onClick={remove} className="border-2 border-ink px-4 py-2 font-semibold">Delete</button>
+    <div className="card grid gap-2 p-3 sm:grid-cols-[1fr_9rem_auto_auto]">
+      <input className="field" aria-label={t('city_new')} value={name} onChange={(e) => setName(e.target.value)} />
+      <input className="field" type="number" min="0" step="any" inputMode="decimal" aria-label={t('fee')} value={fee} onChange={(e) => setFee(e.target.value)} />
+      <button onClick={save} className="btn">{t('save')}</button>
+      <button onClick={remove} className="btn-ghost">{t('del')}</button>
     </div>
+  );
+}
+
+function Payments() {
+  const { t } = useLang();
+  const [s, setS] = useState(null);
+  const [file, setFile] = useState(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  useEffect(() => {
+    supabase.from('payment_settings').select('*').eq('id', 1).maybeSingle().then(({ data, error }) => {
+      if (error) setMsg({ ok: false, text: t('pay_err', { msg: error.message }) });
+      setS(data || DEFAULTS);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!s) return <p>{t('loading')}</p>;
+  const up = (k) => (e) => setS((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+
+  async function save(e) {
+    e.preventDefault();
+    setMsg(null);
+    if (!s.sham_cash_enabled && !s.cod_enabled) return setMsg({ ok: false, text: t('pay_need_one') });
+    setBusy(true);
+    const oldUrl = s.sham_cash_qr_url;
+    let url = oldUrl;
+    if (file) {
+      const path = `sham-cash-qr-${Date.now()}.${(file.name.split('.').pop() || 'png').toLowerCase()}`;
+      const { error } = await supabase.storage.from(QR_BUCKET).upload(path, file, { contentType: file.type });
+      if (error) { setBusy(false); return setMsg({ ok: false, text: t('pay_err', { msg: error.message }) }); }
+      url = supabase.storage.from(QR_BUCKET).getPublicUrl(path).data.publicUrl;
+    }
+    const row = {
+      id: 1, sham_cash_enabled: s.sham_cash_enabled, cod_enabled: s.cod_enabled, sham_cash_qr_url: url,
+      sham_cash_account: s.sham_cash_account?.trim() || null,
+      sham_cash_note_ar: s.sham_cash_note_ar?.trim() || null,
+      sham_cash_note_en: s.sham_cash_note_en?.trim() || null,
+      updated_at: new Date().toISOString(),
+    };
+    const { error } = await supabase.from('payment_settings').upsert(row);
+    setBusy(false);
+    if (error) return setMsg({ ok: false, text: t('pay_err', { msg: error.message }) });
+    if (file && oldUrl) {
+      const old = oldUrl.split(`/${QR_BUCKET}/`)[1];
+      if (old) await supabase.storage.from(QR_BUCKET).remove([old]);
+    }
+    setS((x) => ({ ...x, ...row, sham_cash_account: row.sham_cash_account ?? '', sham_cash_note_ar: row.sham_cash_note_ar ?? '', sham_cash_note_en: row.sham_cash_note_en ?? '' }));
+    setFile(null);
+    setFileKey((k) => k + 1);
+    setMsg({ ok: true, text: t('pay_saved') });
+  }
+
+  const shown = preview || s.sham_cash_qr_url;
+  return (
+    <form onSubmit={save} className="card space-y-4 p-4">
+      <h2 className="font-display text-lg font-extrabold">{t('pay_title')}</h2>
+      <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-cobalt" checked={s.sham_cash_enabled} onChange={up('sham_cash_enabled')} /> {t('pay_sham_on')}</label>
+      <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-cobalt" checked={s.cod_enabled} onChange={up('cod_enabled')} /> {t('pay_cod_on')}</label>
+      <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_account')}</span>
+        <input className="field font-mono" dir="ltr" style={{ textAlign: 'start' }} value={s.sham_cash_account ?? ''} onChange={up('sham_cash_account')} /></label>
+      <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_note_ar')}</span>
+        <textarea className="field" dir="rtl" rows={3} value={s.sham_cash_note_ar ?? ''} onChange={up('sham_cash_note_ar')} /></label>
+      <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_note_en')}</span>
+        <textarea className="field" dir="ltr" style={{ textAlign: 'start' }} rows={3} value={s.sham_cash_note_en ?? ''} onChange={up('sham_cash_note_en')} /></label>
+      <div className="space-y-2">
+        <p className="text-sm font-semibold">{t('pay_qr')}</p>
+        <div className="flex h-48 w-48 items-center justify-center overflow-hidden rounded-xl border border-ink/15 bg-white p-2">
+          {shown ? <img src={shown} alt={t('pay_preview')} className="max-h-full max-w-full" /> : <span className="p-2 text-center text-sm text-ink/60">{t('pay_qr_none')}</span>}
+        </div>
+        {preview && <p className="text-sm text-cobalt">{t('pay_new')}</p>}
+        <input key={fileKey} type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full" />
+      </div>
+      {msg && <p role="status" className={`rounded-lg border p-3 text-sm font-semibold ${msg.ok ? 'border-emerald-600/40 bg-emerald-50 text-emerald-800' : 'border-red-600/40 bg-red-50 text-red-800'}`}>{msg.text}</p>}
+      <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('save')}</button>
+    </form>
   );
 }
