@@ -1,0 +1,17 @@
+import { createClient } from '@supabase/supabase-js';
+import Storefront from '@/components/Storefront';
+
+export const revalidate = 30;
+
+export default async function Home() {
+  const db = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    { auth: { persistSession: false } }
+  );
+  const [p, z] = await Promise.all([
+    db.from('products').select('*').order('created_at', { ascending: false }),
+    db.from('delivery_zones').select('*').order('city_name'),
+  ]);
+  return <Storefront products={p.data ?? []} zones={z.data ?? []} />;
+}
