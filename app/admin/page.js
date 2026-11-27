@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
+import Logo from '@/components/Logo';
 
 const STATUSES = ['pending', 'confirmed', 'delivered', 'cancelled'];
 const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
@@ -48,14 +49,15 @@ function Login() {
   };
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center gap-4 p-4">
+      <h1 className="sr-only">{t('adm_title')}</h1>
       <div className="flex items-center justify-between gap-2">
-        <h1 className="font-display text-2xl font-extrabold">{t('adm_title')}</h1>
+        <Logo />
         <LangSwitch />
       </div>
       <form onSubmit={submit} className="card space-y-3 p-4">
         <input className="field" type="email" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('email')} autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <input className="field" type="password" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('password')} autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        {err && <p role="alert" className="text-cobalt">{err}</p>}
+        {err && <p role="alert" className="text-red-400">{err}</p>}
         <button className="btn w-full">{t('sign_in')}</button>
       </form>
     </main>
@@ -68,8 +70,9 @@ function Dashboard() {
   const tabs = [['orders', 'tab_orders'], ['products', 'tab_products'], ['delivery', 'tab_delivery'], ['payments', 'tab_payments']];
   return (
     <main className="mx-auto max-w-3xl p-4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-display text-2xl font-extrabold">{t('adm_title')}</h1>
+      <h1 className="sr-only">{t('adm_title')}</h1>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div><Logo /><p className="mt-1.5 text-sm text-muted">{t('adm_label')}</p></div>
         <div className="flex items-center gap-3">
           <LangSwitch />
           <button onClick={() => supabase.auth.signOut()} className="underline">{t('sign_out')}</button>
@@ -78,7 +81,7 @@ function Dashboard() {
       <nav className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {tabs.map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k}
-            className={`rounded-lg border py-2.5 font-semibold transition ${tab === k ? 'border-ink bg-ink text-paper' : 'border-ink/20 bg-paper hover:border-ink'}`}>{t(label)}</button>
+            className={`rounded-lg border py-2.5 font-semibold transition ${tab === k ? 'border-red-600 bg-red-600 text-white' : 'border-white/15 bg-surface hover:border-red-500'}`}>{t(label)}</button>
         ))}
       </nav>
       {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : tab === 'delivery' ? <Delivery /> : <Payments />}
@@ -115,14 +118,14 @@ function Orders() {
               <span dir="ltr">{new Date(o.created_at).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : undefined)}</span>
             </div>
             <p className="mt-1 font-semibold">{o.customer_name}</p>
-            <a href={`tel:${o.phone}`} dir="ltr" className="text-cobalt underline">{o.phone}</a>
+            <a href={`tel:${o.phone}`} dir="ltr" className="text-red-400 underline">{o.phone}</a>
             <p>{o.city}: {o.address_notes}</p>
-            <ul className="my-2 border-y border-ink/15 py-2">
+            <ul className="my-2 border-y border-white/10 py-2">
               {o.items.map((i, k) => <li key={k}>{t('qty_size', i)}</li>)}
             </ul>
             <p>{t('deliv_line', { fee: money(o.delivery_fee, cur, lang) })}. <b>{t('total_line', { total: money(o.total_price, cur, lang) })}</b></p>
             <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-              <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${sham ? 'border-cobalt text-cobalt' : 'border-ink/30'}`}>{t(sham ? 'pay_sham' : 'pay_cod')}</span>
+              <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${sham ? 'border-red-500 text-red-400' : 'border-white/25'}`}>{t(sham ? 'pay_sham' : 'pay_cod')}</span>
               {sham && o.payment_reference && <span>{t('ref_short')}: <span className="font-mono" dir="ltr">{o.payment_reference}</span></span>}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -193,7 +196,7 @@ function Products() {
           ))}
         </div>
         <label className="flex items-center gap-2">
-          <input type="checkbox" className="h-5 w-5 accent-cobalt" checked={f.in_stock} onChange={(e) => setF({ ...f, in_stock: e.target.checked })} /> {t('in_stock')}
+          <input type="checkbox" className="h-5 w-5 accent-red-600" checked={f.in_stock} onChange={(e) => setF({ ...f, in_stock: e.target.checked })} /> {t('in_stock')}
         </label>
         <input key={fileKey} type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full" />
         <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('add_product')}</button>
@@ -219,7 +222,7 @@ function ProductRow({ p, reload }) {
     <article className="card flex gap-3 p-3">
       {p.image_url && <img src={p.image_url} alt="" className="h-24 w-20 rounded-lg object-cover" />}
       <div className="min-w-0 flex-1 space-y-2">
-        <p className="truncate font-semibold">{p.name} <span className="font-normal text-ink/60" dir="ltr">({p.sizes.join(', ')})</span></p>
+        <p className="truncate font-semibold">{p.name} <span className="font-normal text-muted" dir="ltr">({p.sizes.join(', ')})</span></p>
         <div className="flex gap-2">
           <input className="field !py-2" type="number" min="0" step="any" inputMode="decimal" aria-label={t('price')} value={price} onChange={(e) => setPrice(e.target.value)} />
           <button onClick={() => patch({ price: Number(price) })} className="btn !py-2">{t('save')}</button>
@@ -344,8 +347,8 @@ function Payments() {
   return (
     <form onSubmit={save} className="card space-y-4 p-4">
       <h2 className="font-display text-lg font-extrabold">{t('pay_title')}</h2>
-      <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-cobalt" checked={s.sham_cash_enabled} onChange={up('sham_cash_enabled')} /> {t('pay_sham_on')}</label>
-      <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-cobalt" checked={s.cod_enabled} onChange={up('cod_enabled')} /> {t('pay_cod_on')}</label>
+      <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-red-600" checked={s.sham_cash_enabled} onChange={up('sham_cash_enabled')} /> {t('pay_sham_on')}</label>
+      <label className="flex items-center gap-2"><input type="checkbox" className="h-5 w-5 accent-red-600" checked={s.cod_enabled} onChange={up('cod_enabled')} /> {t('pay_cod_on')}</label>
       <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_account')}</span>
         <input className="field font-mono" dir="ltr" style={{ textAlign: 'start' }} value={s.sham_cash_account ?? ''} onChange={up('sham_cash_account')} /></label>
       <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_note_ar')}</span>
@@ -354,13 +357,13 @@ function Payments() {
         <textarea className="field" dir="ltr" style={{ textAlign: 'start' }} rows={3} value={s.sham_cash_note_en ?? ''} onChange={up('sham_cash_note_en')} /></label>
       <div className="space-y-2">
         <p className="text-sm font-semibold">{t('pay_qr')}</p>
-        <div className="flex h-48 w-48 items-center justify-center overflow-hidden rounded-xl border border-ink/15 bg-white p-2">
-          {shown ? <img src={shown} alt={t('pay_preview')} className="max-h-full max-w-full" /> : <span className="p-2 text-center text-sm text-ink/60">{t('pay_qr_none')}</span>}
+        <div className="flex h-48 w-48 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white p-2">
+          {shown ? <img src={shown} alt={t('pay_preview')} className="max-h-full max-w-full" /> : <span className="p-2 text-center text-sm text-muted">{t('pay_qr_none')}</span>}
         </div>
-        {preview && <p className="text-sm text-cobalt">{t('pay_new')}</p>}
+        {preview && <p className="text-sm text-red-400">{t('pay_new')}</p>}
         <input key={fileKey} type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full" />
       </div>
-      {msg && <p role="status" className={`rounded-lg border p-3 text-sm font-semibold ${msg.ok ? 'border-emerald-600/40 bg-emerald-50 text-emerald-800' : 'border-red-600/40 bg-red-50 text-red-800'}`}>{msg.text}</p>}
+      {msg && <p role="status" className={`rounded-lg border p-3 text-sm font-semibold ${msg.ok ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300' : 'border-red-500/40 bg-red-950/40 text-red-300'}`}>{msg.text}</p>}
       <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('save')}</button>
     </form>
   );

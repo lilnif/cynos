@@ -11,7 +11,7 @@ export const metadata = {
   title: 'فايب ستور | Vibe Store',
   description: 'ستريت وير صُنع لشوارع سوريا. الدفع عبر شام كاش أو عند الاستلام. Streetwear from Syria.',
 };
-export const viewport = { width: 'device-width', initialScale: 1 };
+export const viewport = { width: 'device-width', initialScale: 1, themeColor: '#08080a', colorScheme: 'dark' };
 
 // Runs before first paint so English visitors never see a right-to-left flash.
 const initLang = `try{if(localStorage.getItem('vibe-lang')==='en'){var d=document.documentElement;d.lang='en';d.dir='ltr'}}catch(e){}`;
@@ -21,7 +21,7 @@ export default function RootLayout({ children }) {
     <html lang="ar" dir="rtl" suppressHydrationWarning
       className={`${ar.variable} ${display.variable} ${body.variable} ${mono.variable}`}>
       <head><script dangerouslySetInnerHTML={{ __html: initLang }} /></head>
-      <body className="bg-concrete font-body text-ink antialiased">
+      <body className="bg-base font-body text-fg antialiased">
         <LangProvider>{children}</LangProvider>
       </body>
     </html>

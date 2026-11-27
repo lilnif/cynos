@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
+import Logo from '@/components/Logo';
 
 const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
 const WA = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER;
@@ -104,14 +105,16 @@ export default function Storefront({ products, zones, payment }) {
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-ink/15 bg-concrete/85 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 md:px-8">
-          <p className="font-display text-2xl font-extrabold">{t('brand')}</p>
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-base/85 backdrop-blur">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 md:px-8 md:py-4">
+          <Logo />
           <div className="flex items-center gap-2">
             <LangSwitch />
-            <button onClick={() => setOpen(true)} className="relative rounded-full bg-ink px-4 py-2 font-semibold text-paper transition hover:bg-cobalt">
-              {t('cart')}
-              {count > 0 && <span className="ms-2 rounded-full bg-paper px-2 py-0.5 text-xs text-ink">{count}</span>}
+            <button onClick={() => setOpen(true)} aria-label={t('cart')}
+              className="relative flex h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-red-600 font-semibold text-white transition hover:bg-red-500 hover:shadow-glow md:px-5">
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 7h12l-1 13H7L6 7Z" /><path d="M9 7a3 3 0 0 1 6 0" /></svg>
+              <span className="hidden md:inline">{t('cart')}</span>
+              {count > 0 && <span className="absolute -end-1 -top-1 rounded-full bg-white px-1.5 py-0.5 text-xs font-bold text-red-700 md:static md:px-2">{count}</span>}
             </button>
           </div>
         </div>
@@ -119,20 +122,20 @@ export default function Storefront({ products, zones, payment }) {
 
       <section className="mx-auto max-w-7xl px-4 pb-6 pt-10 md:px-8 md:pt-20">
         <h1 className="max-w-4xl font-display text-[2.6rem] font-extrabold leading-[1.15] md:text-7xl md:leading-[1.1]">{t('hero_title')}</h1>
-        <p className="mt-5 max-w-xl text-lg text-ink/75">{t('hero_sub')}</p>
+        <p className="mt-5 max-w-xl text-lg text-muted">{t('hero_sub')}</p>
         <a href="#shop" className="btn mt-7">{t('hero_cta')}</a>
         <dl className="card mt-10 grid sm:grid-cols-3">
           {[1, 2, 3].map((n) => (
-            <div key={n} className="border-t border-ink/15 p-4 first:border-t-0 sm:border-t-0 sm:border-s sm:first:border-s-0">
+            <div key={n} className="border-t border-white/10 p-4 first:border-t-0 sm:border-t-0 sm:border-s sm:first:border-s-0">
               <dt className="font-semibold">{t(`perk${n}_t`)}</dt>
-              <dd className="mt-1 text-sm text-ink/70">{t(`perk${n}_d`)}</dd>
+              <dd className="mt-1 text-sm text-muted">{t(`perk${n}_d`)}</dd>
             </div>
           ))}
         </dl>
       </section>
 
       <div id="shop" className="mx-auto flex max-w-7xl scroll-mt-20 flex-wrap items-center gap-2 px-4 pb-4 pt-8 md:px-8">
-        <span className="me-1 text-sm font-semibold text-ink/60">{t('filter_size')}</span>
+        <span className="me-1 text-sm font-semibold text-muted">{t('filter_size')}</span>
         {['', ...SIZES].map((s) => (
           <button key={s || 'all'} className="pill" aria-pressed={sizeF === s} onClick={() => setSizeF(s)}>{s || t('filter_all')}</button>
         ))}
@@ -145,20 +148,20 @@ export default function Storefront({ products, zones, payment }) {
       <main className="mx-auto grid max-w-7xl grid-cols-2 gap-3 px-4 pb-28 md:grid-cols-3 md:gap-5 md:px-8 md:pb-20 lg:grid-cols-4">
         {shown.map((p) => (
           <article key={p.id} className="group card flex flex-col overflow-hidden transition duration-300 hover:-translate-y-0.5 hover:shadow-lift">
-            <div className="relative aspect-[4/5] overflow-hidden bg-concrete">
+            <div className="relative aspect-[4/5] overflow-hidden bg-raised">
               {p.image_url && (
                 <img src={p.image_url} alt={p.name} loading="lazy"
                   className={`h-full w-full object-cover transition duration-500 group-hover:scale-105 ${p.in_stock ? '' : 'opacity-55 grayscale'}`} />
               )}
               {!p.in_stock && (
-                <span className="absolute start-2 top-2 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-paper">{t('sold_out')}</span>
+                <span className="absolute start-2 top-2 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white">{t('sold_out')}</span>
               )}
             </div>
             <div className="flex flex-1 flex-col gap-2.5 p-3.5">
               <h2 className="line-clamp-2 font-semibold leading-snug">{p.name}</h2>
               <p className="font-display text-lg font-bold">{m(p.price, p.currency)}</p>
               <ul aria-label={t('sizes')} className="flex flex-wrap gap-1">
-                {p.sizes.map((s) => <li key={s} className="rounded border border-ink/20 px-1.5 py-0.5 text-xs font-semibold">{s}</li>)}
+                {p.sizes.map((s) => <li key={s} className="rounded border border-white/15 px-1.5 py-0.5 text-xs font-semibold">{s}</li>)}
               </ul>
               <button onClick={() => add(p)} disabled={!p.in_stock} className="btn mt-auto">
                 {p.in_stock ? t('add') : t('sold_out')}
@@ -169,7 +172,7 @@ export default function Storefront({ products, zones, payment }) {
       </main>
 
       {count > 0 && !open && (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-ink/15 bg-paper/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-surface/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur md:hidden">
           <button onClick={() => setOpen(true)} className="btn w-full justify-between">
             <span>{t('view_cart')} ({count})</span><span>{m(subtotal, cur)}</span>
           </button>
@@ -177,12 +180,12 @@ export default function Storefront({ products, zones, payment }) {
       )}
 
       <div className={`fixed inset-0 z-40 transition-[visibility] duration-300 ${open ? 'visible' : 'invisible'}`}>
-        <div onClick={() => setOpen(false)} className={`absolute inset-0 bg-ink/50 transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0'}`} />
+        <div onClick={() => setOpen(false)} className={`absolute inset-0 bg-black/70 transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0'}`} />
         <aside role="dialog" aria-modal="true" aria-label={t('cart_title')}
-          className={`absolute end-0 top-0 flex h-full w-full max-w-md flex-col border-s border-ink/15 bg-concrete shadow-lift transition-transform duration-300 ${open ? 'translate-x-0' : 'ltr:translate-x-full rtl:-translate-x-full'}`}>
-          <div className="flex items-center justify-between border-b border-ink/15 p-4">
+          className={`absolute end-0 top-0 flex h-full w-full max-w-md flex-col border-s border-white/10 bg-base shadow-2xl shadow-black transition-transform duration-300 ${open ? 'translate-x-0' : 'ltr:translate-x-full rtl:-translate-x-full'}`}>
+          <div className="flex items-center justify-between border-b border-white/10 p-4">
             <h2 className="font-display text-xl font-extrabold">{t('cart_title')}</h2>
-            <button onClick={() => setOpen(false)} aria-label={t('close')} className="rounded-full px-3 py-1 text-2xl leading-none transition hover:bg-ink/10">×</button>
+            <button onClick={() => setOpen(false)} aria-label={t('close')} className="rounded-full px-3 py-1 text-2xl leading-none transition hover:bg-white/10">×</button>
           </div>
 
           {done ? (
@@ -191,7 +194,7 @@ export default function Storefront({ products, zones, payment }) {
               <p className="font-mono text-sm" dir="ltr">#{done.id.slice(0, 8).toUpperCase()}</p>
               <p>{t(done.method === 'cod' ? 'done_cod' : 'done_sham', { ref: `#${done.id.slice(0, 8).toUpperCase()}`, total: m(done.total, done.cur) })}</p>
               <a href={waLink(done)} target="_blank" rel="noopener noreferrer"
-                className="block rounded-lg bg-[#25D366] py-3 text-center font-semibold text-ink transition hover:brightness-95">{t('wa_btn')}</a>
+                className="block rounded-lg bg-[#25D366] py-3 text-center font-semibold text-black transition hover:brightness-95">{t('wa_btn')}</a>
               <button onClick={() => { setDone(null); setOpen(false); }} className="underline">{t('keep')}</button>
             </div>
           ) : cart.length === 0 ? (
@@ -213,7 +216,7 @@ export default function Storefront({ products, zones, payment }) {
                             <button type="button" key={s} onClick={() => upd(i, { size: s })} aria-pressed={l.size === s} className="pill !px-3 !py-1">{s}</button>
                           ))}
                         </div>
-                        {!l.size && <p className="text-cobalt">{t('pick_size')}</p>}
+                        {!l.size && <p className="text-red-400">{t('pick_size')}</p>}
                         <div className="mt-1 flex items-center justify-between">
                           <span className="flex items-center gap-2">
                             <button type="button" aria-label={t('fewer')} onClick={() => upd(i, { qty: Math.max(1, l.qty - 1) })} className="btn-ghost !px-2.5 !py-0.5">−</button>
@@ -243,22 +246,22 @@ export default function Storefront({ products, zones, payment }) {
                   <legend className="mb-3 font-display font-extrabold">{t('sec_payment')}</legend>
                   {methods.length === 0 && <p>{t('no_pay')}</p>}
                   {methods.map((k) => (
-                    <label key={k} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${active === k ? 'border-ink bg-paper shadow-lift' : 'border-ink/20 hover:border-ink/50'}`}>
-                      <input type="radio" name="pay" value={k} checked={active === k} onChange={() => setMethod(k)} className="mt-1 h-4 w-4 accent-cobalt" />
+                    <label key={k} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${active === k ? 'border-red-600 bg-surface shadow-lift' : 'border-white/15 hover:border-white/40'}`}>
+                      <input type="radio" name="pay" value={k} checked={active === k} onChange={() => setMethod(k)} className="mt-1 h-4 w-4 accent-red-600" />
                       <span>
                         <b className="block">{t(k === 'cod' ? 'pay_cod' : 'pay_sham')}</b>
-                        <span className="text-sm text-ink/65">{t(k === 'cod' ? 'pay_cod_d' : 'pay_sham_d')}</span>
+                        <span className="text-sm text-muted">{t(k === 'cod' ? 'pay_cod_d' : 'pay_sham_d')}</span>
                       </span>
                     </label>
                   ))}
 
                   {active === 'sham_cash' && (
-                    <div className="space-y-3 rounded-xl border border-cobalt/30 bg-cobalt/5 p-3 text-sm">
+                    <div className="space-y-3 rounded-xl border border-red-500/30 bg-red-950/30 p-3 text-sm">
                       <p>{t('sham_steps')}</p>
                       {acct && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg bg-paper p-2.5">
+                        <div className="flex items-center justify-between gap-2 rounded-lg bg-surface p-2.5">
                           <div className="min-w-0">
-                            <p className="text-xs text-ink/60">{t('account')}</p>
+                            <p className="text-xs text-muted">{t('account')}</p>
                             <p dir="ltr" className="truncate text-start font-mono text-base">{acct}</p>
                           </div>
                           <button type="button" onClick={copyAcct} className="btn-ghost shrink-0 !py-1.5 text-sm">{copied ? t('copied') : t('copy')}</button>
@@ -266,27 +269,27 @@ export default function Storefront({ products, zones, payment }) {
                       )}
                       {qr && (
                         <button type="button" onClick={() => setZoom(true)} aria-label={t('enlarge')}
-                          className="relative mx-auto block w-40 overflow-hidden rounded-lg border border-ink/15 bg-white p-2">
+                          className="relative mx-auto block w-40 overflow-hidden rounded-lg border border-white/10 bg-white p-2">
                           <img src={qr} alt={t('qr_alt')} className="w-full" />
-                          <span className="absolute inset-x-0 bottom-0 bg-ink/80 py-1 text-center text-xs text-paper">{t('enlarge')}</span>
+                          <span className="absolute inset-x-0 bottom-0 bg-black/80 py-1 text-center text-xs text-white">{t('enlarge')}</span>
                         </button>
                       )}
-                      {note && <p className="whitespace-pre-line text-ink/70">{note}</p>}
+                      {note && <p className="whitespace-pre-line text-muted">{note}</p>}
                       <input className="field font-mono" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('ref_label')} value={form.ref} onChange={set('ref')} />
                       <p className="font-semibold">{t('send_exact', { total: m(total, cur) })}</p>
                     </div>
                   )}
                   {active === 'cod' && (
-                    <p className="rounded-xl border border-ink/15 bg-paper p-3 text-sm">{t('cod_note', { total: m(total, cur) })}</p>
+                    <p className="rounded-xl border border-white/10 bg-surface p-3 text-sm">{t('cod_note', { total: m(total, cur) })}</p>
                   )}
                 </fieldset>
               </form>
 
-              <div className="space-y-1 border-t border-ink/15 bg-paper p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+              <div className="space-y-1 border-t border-white/10 bg-surface p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
                 <p className="flex justify-between"><span>{t('items')}</span><span>{m(subtotal, cur)}</span></p>
                 <p className="flex justify-between"><span>{t('delivery')}</span><span>{zone ? m(fee, cur) : t('pick_city')}</span></p>
                 <p className="flex justify-between font-display text-xl font-extrabold"><span>{t('total')}</span><span>{m(total, cur)}</span></p>
-                {err && <p role="alert" className="text-cobalt">{err}</p>}
+                {err && <p role="alert" className="text-red-400">{err}</p>}
                 <button form="checkout" disabled={busy || !active} className="btn mt-2 w-full">{busy ? t('placing') : t('place_order')}</button>
               </div>
             </>
@@ -296,9 +299,9 @@ export default function Storefront({ products, zones, payment }) {
 
       {zoom && qr && (
         <div onClick={() => setZoom(false)} role="dialog" aria-modal="true" aria-label={t('qr_alt')}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/85 p-6">
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-6">
           <img src={qr} alt={t('qr_alt')} className="max-h-[80vh] max-w-full rounded-xl bg-white p-3" />
-          <button onClick={() => setZoom(false)} aria-label={t('close')} className="absolute end-4 top-4 rounded-full bg-paper px-4 py-2 text-2xl leading-none">×</button>
+          <button onClick={() => setZoom(false)} aria-label={t('close')} className="absolute end-4 top-4 rounded-full bg-white px-4 py-2 text-2xl leading-none text-black">×</button>
         </div>
       )}
     </>

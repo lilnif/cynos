@@ -40,11 +40,11 @@ export function LangSwitch() {
   const { lang, setLang } = useLang();
   return (
     <div role="group" aria-label="Language / اللغة"
-      className="flex rounded-full border border-ink/20 bg-paper p-0.5 text-sm font-semibold">
-      {[['ar', 'العربية'], ['en', 'English']].map(([k, label]) => (
-        <button key={k} lang={k} onClick={() => setLang(k)} aria-pressed={lang === k}
-          className={`rounded-full px-3 py-1 transition ${lang === k ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
-          {label}
+      className="flex rounded-full border border-white/15 bg-surface p-0.5 text-sm font-semibold">
+      {[['ar', 'العربية', 'AR'], ['en', 'English', 'EN']].map(([k, label, short]) => (
+        <button key={k} lang={k} onClick={() => setLang(k)} aria-pressed={lang === k} aria-label={label}
+          className={`rounded-full px-3 py-1.5 transition ${lang === k ? 'bg-red-600 text-white' : 'text-muted hover:text-fg'}`}>
+          <span className="sm:hidden">{short}</span><span className="hidden sm:inline">{label}</span>
         </button>
       ))}
     </div>
