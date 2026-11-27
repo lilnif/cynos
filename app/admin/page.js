@@ -5,7 +5,7 @@ import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
 
 const STATUSES = ['pending', 'confirmed', 'delivered', 'cancelled'];
-const SIZES = ['S', 'M', 'L', 'XL'];
+const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
 const BUCKET = 'product-images';
 const QR_BUCKET = 'payment-assets';
 const fail = (error) => { if (error) alert(error.message); return error; };

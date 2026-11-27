@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
 
-const SIZES = ['S', 'M', 'L', 'XL'];
+const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
 const WA = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER;
 
 export default function Storefront({ products, zones, payment }) {
