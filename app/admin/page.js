@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { money } from '@/lib/i18n';
+import { money, PRESET_COLORS, colorName, itemLabel, cleanWa } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
 import Logo from '@/components/Logo';
 import { shrink } from '@/lib/image';
@@ -10,7 +10,7 @@ const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
 const BUCKET = 'product-images';
 const QR_BUCKET = 'payment-assets';
 const fail = (error) => { if (error) alert(error.message); return error; };
-const DEFAULTS = { id: 1, sham_cash_enabled: true, cod_enabled: true, sham_cash_qr_url: null,
+const DEFAULTS = { id: 1, whatsapp_number: '', sham_cash_enabled: true, cod_enabled: true, sham_cash_qr_url: null,
   sham_cash_account: '', sham_cash_note_ar: '', sham_cash_note_en: '' };
 
 export default function Admin() {
@@ -54,7 +54,7 @@ function Login() {
 function Dashboard() {
   const { t } = useLang();
   const [tab, setTab] = useState('orders');
-  const tabs = [['orders', 'tab_orders'], ['products', 'tab_products'], ['categories', 'tab_categories'], ['delivery', 'tab_delivery'], ['payments', 'tab_payments']];
+  const tabs = [['orders', 'tab_orders'], ['products', 'tab_products'], ['categories', 'tab_categories'], ['custom', 'tab_custom'], ['delivery', 'tab_delivery'], ['payments', 'tab_payments']];
   return (
     <main className="mx-auto max-w-3xl p-4">
       <h1 className="sr-only">{t('adm_title')}</h1>
@@ -66,13 +66,13 @@ function Dashboard() {
         </div>
       </div>
       <Stats key={tab} />
-      <nav className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <nav className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
         {tabs.map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k}
             className={`rounded-lg border py-2.5 font-semibold transition ${tab === k ? 'border-red-600 bg-red-600 text-white' : 'border-white/15 bg-surface hover:border-red-500'}`}>{t(label)}</button>
         ))}
       </nav>
-      {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : tab === 'categories' ? <Categories /> : tab === 'delivery' ? <Delivery /> : <Payments />}
+      {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : tab === 'categories' ? <Categories /> : tab === 'custom' ? <CustomRequests /> : tab === 'delivery' ? <Delivery /> : <Payments />}
     </main>
   );
 }
@@ -161,7 +161,7 @@ function Orders() {
             <a href={`tel:${o.phone}`} dir="ltr" className="text-red-400 underline">{o.phone}</a>
             <p>{o.delivery_zone}: {o.address}</p>
             <ul className="my-2 border-y border-white/10 py-2">
-              {o.items.map((i, k) => <li key={k}>{t('qty_size', i)}</li>)}
+              {o.items.map((i, k) => <li key={k}>{itemLabel(t, lang, i)}</li>)}
             </ul>
             <p>{t('deliv_line', { fee: money(o.delivery_fee, cur, lang) })}. <b>{t('total_line', { total: money(o.total, cur, lang) })}</b></p>
             <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
@@ -200,7 +200,7 @@ function Products() {
   const { t, lang } = useLang();
   const cats = useCategories();
   const [rows, setRows] = useState([]);
-  const [f, setF] = useState({ name: '', description: '', price: '', currency: 'SYP', category_id: '', sizes: [...SIZES], in_stock: true });
+  const [f, setF] = useState({ name: '', description: '', price: '', currency: 'SYP', category_id: '', colors: [], sizes: [...SIZES], in_stock: true });
   const [file, setFile] = useState(null);
   const [fileKey, setFileKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -229,7 +229,7 @@ function Products() {
     });
     setBusy(false);
     if (fail(error)) return;
-    setF({ ...f, name: '', description: '', price: '' });
+    setF({ ...f, name: '', description: '', price: '', colors: [] });
     setFile(null);
     setFileKey((k) => k + 1);
     load();
@@ -251,6 +251,10 @@ function Products() {
           <option value="">{t('cat_none')}</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{c[`name_${lang}`] || c.name_ar}</option>)}
         </select>
+        <div className="space-y-2">
+          <p className="text-sm font-semibold">{t('pc_title')}</p>
+          <ColorsEditor colors={f.colors} onChange={(c) => setF({ ...f, colors: c })} />
+        </div>
         <div className="flex flex-wrap gap-2">
           {SIZES.map((s) => (
             <button type="button" key={s} onClick={() => toggle(s)} aria-pressed={f.sizes.includes(s)} className="pill">{s}</button>
@@ -293,6 +297,10 @@ function ProductRow({ p, reload, cats }) {
           <option value="">{t('cat_none')}</option>
           {cats.map((c) => <option key={c.id} value={c.id}>{c[`name_${lang}`] || c.name_ar}</option>)}
         </select>
+        <details className="rounded-lg border border-white/10 p-2.5">
+          <summary className="cursor-pointer text-sm font-semibold">{t('pc_title')} ({(p.colors || []).length})</summary>
+          <div className="mt-3"><ColorsEditor colors={p.colors || []} onChange={(c) => patch({ colors: c })} /></div>
+        </details>
         <div className="flex gap-2">
           <button onClick={() => patch({ in_stock: !p.in_stock })} aria-pressed={!p.in_stock} className="pill flex-1">
             {p.in_stock ? t('in_stock') : t('out_stock')}
@@ -391,6 +399,7 @@ function Payments() {
     }
     const row = {
       id: 1, sham_cash_enabled: s.sham_cash_enabled, cod_enabled: s.cod_enabled, sham_cash_qr_url: url,
+      whatsapp_number: cleanWa(s.whatsapp_number) || null,
       sham_cash_account: s.sham_cash_account?.trim() || null,
       sham_cash_note_ar: s.sham_cash_note_ar?.trim() || null,
       sham_cash_note_en: s.sham_cash_note_en?.trim() || null,
@@ -421,6 +430,10 @@ function Payments() {
         <textarea className="field" dir="rtl" rows={3} value={s.sham_cash_note_ar ?? ''} onChange={up('sham_cash_note_ar')} /></label>
       <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_note_en')}</span>
         <textarea className="field" dir="ltr" style={{ textAlign: 'start' }} rows={3} value={s.sham_cash_note_en ?? ''} onChange={up('sham_cash_note_en')} /></label>
+      <label className="block space-y-1"><span className="text-sm font-semibold">{t('pay_wa')}</span>
+        <input className="field font-mono" type="tel" inputMode="numeric" dir="ltr" style={{ textAlign: 'start' }} placeholder="9639XXXXXXXX"
+          value={s.whatsapp_number ?? ''} onChange={up('whatsapp_number')} />
+        <span className="block text-xs text-muted">{t('pay_wa_help')}</span></label>
       <div className="space-y-2">
         <p className="text-sm font-semibold">{t('pay_qr')}</p>
         <div className="flex h-48 w-48 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white p-2">
@@ -632,5 +645,138 @@ function AdminChat({ order, onClose }) {
         </form>
       </aside>
     </div>
+  );
+}
+
+function ColorsEditor({ colors, onChange }) {
+  const { t, lang } = useLang();
+  const [hex, setHex] = useState('#dc2626');
+  const [ar, setAr] = useState('');
+  const [en, setEn] = useState('');
+  const [msg, setMsg] = useState('');
+  const has = (h) => colors.some((c) => c.hex.toLowerCase() === h.toLowerCase());
+  const addColor = (c) => { if (!has(c.hex)) onChange([...colors, c]); };
+  const addCustom = () => {
+    const a = ar.trim();
+    const e = en.trim();
+    if (!a && !e) return setMsg(t('pc_need_name'));
+    setMsg('');
+    addColor({ hex: hex.toLowerCase(), name_ar: a || e, name_en: e || a });
+    setAr('');
+    setEn('');
+  };
+  return (
+    <div className="space-y-3">
+      {colors.length === 0 ? <p className="text-sm text-muted">{t('pc_none')}</p> : (
+        <ul className="flex flex-wrap gap-2">
+          {colors.map((c) => (
+            <li key={c.hex} className="flex items-center gap-2 rounded-full border border-white/15 bg-raised py-1 ps-2.5 pe-1 text-sm">
+              <span className="h-4 w-4 rounded-full border border-white/30" style={{ background: c.hex }} />
+              {colorName(c, lang)}
+              <button type="button" onClick={() => onChange(colors.filter((x) => x.hex !== c.hex))} aria-label={t('pc_remove', { name: colorName(c, lang) })}
+                className="rounded-full px-2 text-lg leading-none transition hover:bg-white/10">×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div>
+        <p className="mb-1.5 text-xs font-semibold text-muted">{t('pc_presets')}</p>
+        <div className="flex flex-wrap gap-1.5">
+          {PRESET_COLORS.map((c) => (
+            <button type="button" key={c.hex} onClick={() => addColor(c)} disabled={has(c.hex)} className="pill flex items-center gap-1.5 !min-w-0 !px-2.5 !py-1 disabled:opacity-40">
+              <span className="h-3.5 w-3.5 rounded-full border border-white/30" style={{ background: c.hex }} />{colorName(c, lang)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-semibold text-muted">{t('pc_custom')}</p>
+        <div className="grid grid-cols-[3.5rem_1fr] gap-2">
+          <input type="color" aria-label={t('pc_custom')} value={hex} onChange={(e) => setHex(e.target.value)} className="h-11 w-14 cursor-pointer rounded-lg border border-white/15 bg-raised p-1" />
+          <input className="field !py-2" dir="rtl" placeholder={t('pc_name_ar')} value={ar} onChange={(e) => setAr(e.target.value)} />
+          <input className="field col-span-2 !py-2" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('pc_name_en')} value={en} onChange={(e) => setEn(e.target.value)} />
+        </div>
+        <button type="button" onClick={addCustom} className="btn-ghost !py-2">{t('pc_add')}</button>
+        {msg && <p role="alert" className="text-sm text-red-400">{msg}</p>}
+      </div>
+    </div>
+  );
+}
+
+const CR_STATUSES = ['pending', 'quoted', 'approved', 'rejected'];
+const DESIGN_BUCKET = 'custom-designs';
+
+function CustomRequests() {
+  const { t } = useLang();
+  const [rows, setRows] = useState(null);
+  const [zoom, setZoom] = useState(null);
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from('custom_requests').select('*').order('created_at', { ascending: false }).limit(200);
+    if (error) console.error('Custom requests query failed:', error);
+    fail(error);
+    setRows(data ?? []);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const patch = async (id, v) => {
+    const { error } = await supabase.from('custom_requests').update(v).eq('id', id);
+    if (error) console.error('Custom request update failed:', error);
+    if (fail(error)) return;
+    setRows((r) => r.map((x) => (x.id === id ? { ...x, ...v } : x)));
+  };
+  const remove = async (r) => {
+    if (!confirm(t('confirm_del', { name: r.customer_name }))) return;
+    const { error } = await supabase.from('custom_requests').delete().eq('id', r.id);
+    if (fail(error)) return;
+    const paths = (r.image_urls || []).map((u) => u.split(`/${DESIGN_BUCKET}/`)[1]).filter(Boolean);
+    if (paths.length) await supabase.storage.from(DESIGN_BUCKET).remove(paths);
+    setRows((x) => x.filter((y) => y.id !== r.id));
+  };
+  if (!rows) return <p>{t('loading')}</p>;
+  return (
+    <div className="space-y-3">
+      <button onClick={load} className="underline">{t('refresh')}</button>
+      {rows.length === 0 && <p>{t('cr_none')}</p>}
+      {rows.map((r) => <RequestCard key={r.id} r={r} onPatch={patch} onRemove={remove} onZoom={setZoom} />)}
+      {zoom && (
+        <div onClick={() => setZoom(null)} role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
+          <img src={zoom} alt="" className="max-h-[90vh] max-w-full rounded-lg" />
+          <button onClick={() => setZoom(null)} aria-label={t('close')} className="absolute end-4 top-4 rounded-full bg-white px-4 py-2 text-2xl leading-none text-black">×</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RequestCard({ r, onPatch, onRemove, onZoom }) {
+  const { t, lang } = useLang();
+  const [note, setNote] = useState(r.admin_note || '');
+  return (
+    <article className="card p-3.5">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <b className="font-mono" dir="ltr">#{r.id.slice(0, 8).toUpperCase()}</b>
+        <span dir="ltr">{new Date(r.created_at).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : undefined)}</span>
+      </div>
+      <p className="mt-1 font-semibold">{r.customer_name}</p>
+      <a href={`tel:${r.phone}`} dir="ltr" className="text-red-400 underline">{r.phone}</a>
+      <p className="mt-2 text-sm"><b>{t(`gt_${r.garment_type}`)}</b>, {t('filter_size')}: <span dir="ltr">{r.size}</span>, {t('cp_color')}: {r.garment_color}</p>
+      <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{r.placement_description}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {(r.image_urls || []).map((u, k) => (
+          <button key={k} type="button" onClick={() => onZoom(u)} aria-label={t('tap_enlarge')} className="overflow-hidden rounded-lg border border-white/15 bg-raised">
+            <img src={u} alt="" loading="lazy" className="h-24 w-24 object-cover" />
+          </button>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {CR_STATUSES.map((s) => <button key={s} onClick={() => onPatch(r.id, { status: s })} aria-pressed={r.status === s} className="pill">{t(`cr_${s}`)}</button>)}
+      </div>
+      <div className="mt-3 space-y-2">
+        <textarea className="field !py-2" rows={2} aria-label={t('cr_note')} placeholder={t('cr_note')} value={note} onChange={(e) => setNote(e.target.value)} />
+        <div className="flex gap-2">
+          <button onClick={() => onPatch(r.id, { admin_note: note.trim() || null })} className="btn flex-1 !py-2">{t('save')}</button>
+          <button onClick={() => onRemove(r)} className="btn-ghost !py-1.5">{t('del')}</button>
+        </div>
+      </div>
+    </article>
   );
 }
