@@ -1,16 +1,17 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
 import Logo from '@/components/Logo';
+import { shrink } from '@/lib/image';
 
 const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
-const WA = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER;
 
-export default function Storefront({ products, zones, payment }) {
+export default function Storefront({ products, zones, payment, categories = [] }) {
   const { t, lang } = useLang();
   const m = (n, c) => money(n, c, lang);
+  const cname = (c) => c[`name_${lang}`] || c.name_ar || c.name_en;
 
   const [cart, setCart] = useState([]);
   const [open, setOpen] = useState(false);
@@ -24,6 +25,9 @@ export default function Storefront({ products, zones, payment }) {
   const [copied, setCopied] = useState(false);
   const [sizeF, setSizeF] = useState('');
   const [onlyStock, setOnlyStock] = useState(false);
+  const [cat, setCat] = useState('');
+  const [proof, setProof] = useState(null);
+  const [proofKey, setProofKey] = useState(0);
 
   const methods = [payment?.sham_cash_enabled && 'sham_cash', (payment ? payment.cod_enabled : true) && 'cod'].filter(Boolean);
   const active = methods.includes(method) ? method : methods.includes('cod') ? 'cod' : methods[0] || '';
@@ -33,7 +37,7 @@ export default function Storefront({ products, zones, payment }) {
   const fee = zone ? Number(zone.fee) : 0;
   const total = subtotal + fee;
   const count = cart.reduce((s, l) => s + l.qty, 0);
-  const shown = products.filter((p) => (!onlyStock || p.in_stock) && (!sizeF || p.sizes.includes(sizeF)));
+  const shown = products.filter((p) => (!onlyStock || p.in_stock) && (!sizeF || p.sizes.includes(sizeF)) && (!cat || p.category_id === cat));
   const note = payment?.[`sham_cash_note_${lang}`] || payment?.[`sham_cash_note_${lang === 'ar' ? 'en' : 'ar'}`];
   const acct = payment?.sham_cash_account;
   const qr = payment?.sham_cash_qr_url;
@@ -52,6 +56,19 @@ export default function Storefront({ products, zones, payment }) {
     return () => { document.body.style.overflow = ''; };
   }, [open]);
 
+  const proofUrl = useMemo(() => (proof ? URL.createObjectURL(proof) : null), [proof]);
+  useEffect(() => () => { if (proofUrl) URL.revokeObjectURL(proofUrl); }, [proofUrl]);
+  const clearProof = () => { setProof(null); setProofKey((n) => n + 1); };
+
+  // Count one visit per browser session (refreshing does not add more).
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('vibe-visit')) return;
+      sessionStorage.setItem('vibe-visit', '1');
+      supabase.rpc('track_visit').then(({ error }) => { if (error) console.error('Visit tracking failed:', error); });
+    } catch {}
+  }, []);
+
   const add = (p) => {
     setCart((c) => {
       const i = c.findIndex((l) => l.id === p.id && !l.size);
@@ -66,41 +83,55 @@ export default function Storefront({ products, zones, payment }) {
   const copyAcct = () =>
     navigator.clipboard?.writeText(acct).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); });
 
-  const waLink = (o) => {
-    const ref = `#${o.id.slice(0, 8).toUpperCase()}`;
-    const lines = [
-      t('wa_hello', { ref }),
-      ...o.items.map((i) => t('wa_item', i)),
-      t('wa_delivery', { city: o.city, fee: m(o.fee, o.cur) }),
-      t('wa_total', { total: m(o.total, o.cur) }),
-      t('wa_pay', { method: t(o.method === 'cod' ? 'pay_cod' : 'pay_sham') }),
-      o.method === 'sham_cash' && o.ref && t('wa_ref', { v: o.ref }),
-      t('wa_name', { v: o.name }), t('wa_phone', { v: o.phone }), t('wa_addr', { v: o.notes }),
-    ].filter(Boolean);
-    return `https://wa.me/${WA}?text=${encodeURIComponent(lines.join('\n'))}`;
-  };
-
   async function submit(e) {
     e.preventDefault();
     setErr('');
     if (!active) return setErr(t('no_pay'));
     if (cart.some((l) => !l.size)) return setErr(t('err_size'));
     if (!zone) return setErr(t('err_city'));
+    if (!proof) return setErr(t(active === 'cod' ? 'err_proof_id' : 'err_proof_sham'));
     setBusy(true);
-    const id = crypto.randomUUID();
-    const items = cart.map((l) => ({ id: l.id, name: l.name, size: l.size, qty: l.qty, price: l.price, currency: l.currency }));
-    const { error } = await supabase.from('orders').insert({
-      id, customer_name: form.name.trim(), phone: form.phone.trim(), city: zone.city_name,
-      address_notes: form.notes.trim(), items, delivery_fee: fee, total_price: total,
-      payment_method: active, payment_reference: active === 'sham_cash' ? form.ref.trim() || null : null,
-    });
-    setBusy(false);
-    if (error) {
-      return setErr(error.message.includes('Invalid items') ? t('err_sold')
-        : error.message.includes('Payment method') ? t('err_pay') : t('err_generic'));
+    try {
+      const id = crypto.randomUUID();
+      const blob = await shrink(proof, 1600);
+      const proof_url = `${id}.${blob.type.split('/')[1] || 'jpg'}`;
+      const up = await supabase.storage.from('order-proofs').upload(proof_url, blob, { contentType: blob.type });
+      if (up.error) {
+        console.error('Proof upload failed:', { message: up.error.message, error: up.error });
+        return setErr(t('err_upload'));
+      }
+      const items = cart.map((l) => ({ id: l.id, name: l.name, size: l.size, qty: l.qty, price: l.price, currency: l.currency }));
+      const { error } = await supabase.from('orders').insert({
+        id,
+        customer_name: form.name.trim(),
+        phone: form.phone.trim(),
+        delivery_zone: zone.city_name,
+        address: form.notes.trim(),
+        payment_method: active,
+        payment_reference: active === 'sham_cash' ? form.ref.trim() || null : null,
+        proof_url,
+        items,
+        items_total: subtotal,
+        delivery_fee: fee,
+        total,
+        status: 'pending',
+      });
+      if (error) {
+        console.error('Order insert failed:', { message: error.message, details: error.details, hint: error.hint, code: error.code });
+        const msg = error.message || '';
+        return setErr(msg.includes('Invalid items') ? t('err_sold')
+          : msg.includes('Payment method') ? t('err_pay')
+          : msg.includes('Proof') ? t('err_proof') : t('err_generic'));
+      }
+      setDone({ id, items, fee, cur, total, city: zone.city_name, method: active, phone: form.phone.trim() });
+      setCart([]);
+      clearProof();
+    } catch (e2) {
+      console.error('Order submit crashed:', e2);
+      setErr(t('err_generic'));
+    } finally {
+      setBusy(false);
     }
-    setDone({ id, items, fee, cur, total, city: zone.city_name, method: active, ...form });
-    setCart([]);
   }
 
   return (
@@ -134,7 +165,27 @@ export default function Storefront({ products, zones, payment }) {
         </dl>
       </section>
 
-      <div id="shop" className="mx-auto flex max-w-7xl scroll-mt-20 flex-wrap items-center gap-2 px-4 pb-4 pt-8 md:px-8">
+      {categories.length > 0 && (
+        <nav id="shop" aria-label={t('categories')} className="mx-auto max-w-7xl scroll-mt-20 px-4 pt-8 md:px-8">
+          <ul className="flex gap-3 overflow-x-auto pb-2">
+            {[{ id: '', all: true }, ...categories].map((c) => (
+              <li key={c.id || 'all'} className="shrink-0">
+                <button onClick={() => setCat(c.id)} aria-pressed={cat === c.id}
+                  className={`group flex w-24 flex-col items-center gap-2 rounded-xl border p-2 transition md:w-32 ${cat === c.id ? 'border-red-500 bg-surface shadow-lift' : 'border-white/10 bg-surface hover:border-white/30'}`}>
+                  <span className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-raised">
+                    {c.all ? <span className="px-1 text-center font-display text-lg font-extrabold">{t('filter_all')}</span>
+                      : c.image_url ? <img src={c.image_url} alt="" loading="lazy" className="h-full w-full object-cover transition duration-500 group-hover:scale-105" />
+                      : <span className="font-display text-3xl font-extrabold text-red-500">{cname(c).slice(0, 1)}</span>}
+                  </span>
+                  {!c.all && <span className="line-clamp-2 text-center text-xs font-semibold md:text-sm">{cname(c)}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
+
+      <div id={categories.length ? undefined : 'shop'} className="mx-auto flex max-w-7xl scroll-mt-20 flex-wrap items-center gap-2 px-4 pb-4 pt-8 md:px-8">
         <span className="me-1 text-sm font-semibold text-muted">{t('filter_size')}</span>
         {['', ...SIZES].map((s) => (
           <button key={s || 'all'} className="pill" aria-pressed={sizeF === s} onClick={() => setSizeF(s)}>{s || t('filter_all')}</button>
@@ -190,12 +241,21 @@ export default function Storefront({ products, zones, payment }) {
 
           {done ? (
             <div className="space-y-4 overflow-y-auto p-4">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-600 text-2xl shadow-glow" aria-hidden="true">✓</div>
               <h3 className="font-display text-2xl font-extrabold">{t('done_title')}</h3>
-              <p className="font-mono text-sm" dir="ltr">#{done.id.slice(0, 8).toUpperCase()}</p>
-              <p>{t(done.method === 'cod' ? 'done_cod' : 'done_sham', { ref: `#${done.id.slice(0, 8).toUpperCase()}`, total: m(done.total, done.cur) })}</p>
-              <a href={waLink(done)} target="_blank" rel="noopener noreferrer"
-                className="block rounded-lg bg-[#25D366] py-3 text-center font-semibold text-black transition hover:brightness-95">{t('wa_btn')}</a>
-              <button onClick={() => { setDone(null); setOpen(false); }} className="underline">{t('keep')}</button>
+              <div>
+                <p className="text-sm text-muted">{t('order_no')}</p>
+                <p className="font-mono text-2xl" dir="ltr" style={{ textAlign: 'start' }}>#{done.id.slice(0, 8).toUpperCase()}</p>
+              </div>
+              <p>{t(done.method === 'cod' ? 'done_note_cod' : 'done_note_sham', { phone: done.phone })}</p>
+              <div className="card space-y-2 p-3.5 text-sm">
+                {done.items.map((i, k) => <p key={k}>{t('qty_size', i)}</p>)}
+                <p className="flex justify-between border-t border-white/10 pt-2"><span>{t('delivery')} ({done.city})</span><span>{m(done.fee, done.cur)}</span></p>
+                <p className="flex justify-between font-semibold"><span>{t('total')}</span><span>{m(done.total, done.cur)}</span></p>
+                <p className="flex justify-between text-muted"><span>{t('sec_payment')}</span><span>{t(done.method === 'cod' ? 'pay_cod' : 'pay_sham')}</span></p>
+                <p className="flex items-center justify-between text-muted"><span>{t('status')}</span><span className="rounded-full border border-red-500/40 px-2.5 py-0.5 text-red-400">{t('st_pending')}</span></p>
+              </div>
+              <button onClick={() => { setDone(null); setOpen(false); }} className="btn w-full">{t('keep')}</button>
             </div>
           ) : cart.length === 0 ? (
             <p className="p-4">{t('cart_empty')}</p>
@@ -247,7 +307,7 @@ export default function Storefront({ products, zones, payment }) {
                   {methods.length === 0 && <p>{t('no_pay')}</p>}
                   {methods.map((k) => (
                     <label key={k} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${active === k ? 'border-red-600 bg-surface shadow-lift' : 'border-white/15 hover:border-white/40'}`}>
-                      <input type="radio" name="pay" value={k} checked={active === k} onChange={() => setMethod(k)} className="mt-1 h-4 w-4 accent-red-600" />
+                      <input type="radio" name="pay" value={k} checked={active === k} onChange={() => { setMethod(k); clearProof(); }} className="mt-1 h-4 w-4 accent-red-600" />
                       <span>
                         <b className="block">{t(k === 'cod' ? 'pay_cod' : 'pay_sham')}</b>
                         <span className="text-sm text-muted">{t(k === 'cod' ? 'pay_cod_d' : 'pay_sham_d')}</span>
@@ -281,6 +341,22 @@ export default function Storefront({ products, zones, payment }) {
                   )}
                   {active === 'cod' && (
                     <p className="rounded-xl border border-white/10 bg-surface p-3 text-sm">{t('cod_note', { total: m(total, cur) })}</p>
+                  )}
+
+                  {active && (
+                    <div className="space-y-2 rounded-xl border border-white/15 bg-raised p-3 text-sm">
+                      <p className="font-semibold">{t(active === 'cod' ? 'proof_id_title' : 'proof_sham_title')} <span className="text-red-400">*</span></p>
+                      <p className="text-muted">{t(active === 'cod' ? 'proof_id_help' : 'proof_sham_help')}</p>
+                      <input key={proofKey} type="file" accept="image/*" required className="block w-full text-sm"
+                        onChange={(e) => setProof(e.target.files?.[0] || null)} />
+                      {proofUrl && (
+                        <div className="flex items-center gap-3">
+                          <img src={proofUrl} alt="" className="h-20 w-20 rounded-lg border border-white/15 object-cover" />
+                          <button type="button" onClick={clearProof} className="underline">{t('remove_photo')}</button>
+                        </div>
+                      )}
+                      <p className="text-xs text-muted">{t('proof_private')}</p>
+                    </div>
                   )}
                 </fieldset>
               </form>
