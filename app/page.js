@@ -9,10 +9,13 @@ export default async function Home() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     { auth: { persistSession: false } }
   );
-  const [p, z, s] = await Promise.all([
+  const results = await Promise.all([
     db.from('products').select('*').order('created_at', { ascending: false }),
     db.from('delivery_zones').select('*').order('city_name'),
     db.from('payment_settings').select('*').eq('id', 1).maybeSingle(),
+    db.from('categories').select('*').order('sort_order').order('created_at'),
   ]);
-  return <Storefront products={p.data ?? []} zones={z.data ?? []} payment={s.data ?? null} />;
+  results.forEach((r, i) => { if (r.error) console.error(`Storefront query ${i} failed:`, r.error); });
+  const [p, z, s, c] = results;
+  return <Storefront products={p.data ?? []} zones={z.data ?? []} payment={s.data ?? null} categories={c.data ?? []} />;
 }
