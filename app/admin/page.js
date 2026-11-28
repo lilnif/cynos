@@ -4,27 +4,14 @@ import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
 import Logo from '@/components/Logo';
+import { shrink } from '@/lib/image';
 
-const STATUSES = ['pending', 'confirmed', 'delivered', 'cancelled'];
 const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
 const BUCKET = 'product-images';
 const QR_BUCKET = 'payment-assets';
 const fail = (error) => { if (error) alert(error.message); return error; };
 const DEFAULTS = { id: 1, sham_cash_enabled: true, cod_enabled: true, sham_cash_qr_url: null,
   sham_cash_account: '', sham_cash_note_ar: '', sham_cash_note_en: '' };
-
-async function shrink(file) {
-  try {
-    const bmp = await createImageBitmap(file);
-    const s = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * s);
-    c.height = Math.round(bmp.height * s);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.85));
-    return blob || file;
-  } catch { return file; }
-}
 
 export default function Admin() {
   const [session, setSession] = useState(undefined);
@@ -67,7 +54,7 @@ function Login() {
 function Dashboard() {
   const { t } = useLang();
   const [tab, setTab] = useState('orders');
-  const tabs = [['orders', 'tab_orders'], ['products', 'tab_products'], ['delivery', 'tab_delivery'], ['payments', 'tab_payments']];
+  const tabs = [['orders', 'tab_orders'], ['products', 'tab_products'], ['categories', 'tab_categories'], ['delivery', 'tab_delivery'], ['payments', 'tab_payments']];
   return (
     <main className="mx-auto max-w-3xl p-4">
       <h1 className="sr-only">{t('adm_title')}</h1>
@@ -78,28 +65,62 @@ function Dashboard() {
           <button onClick={() => supabase.auth.signOut()} className="underline">{t('sign_out')}</button>
         </div>
       </div>
-      <nav className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Stats key={tab} />
+      <nav className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
         {tabs.map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k}
             className={`rounded-lg border py-2.5 font-semibold transition ${tab === k ? 'border-red-600 bg-red-600 text-white' : 'border-white/15 bg-surface hover:border-red-500'}`}>{t(label)}</button>
         ))}
       </nav>
-      {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : tab === 'delivery' ? <Delivery /> : <Payments />}
+      {tab === 'orders' ? <Orders /> : tab === 'products' ? <Products /> : tab === 'categories' ? <Categories /> : tab === 'delivery' ? <Delivery /> : <Payments />}
     </main>
+  );
+}
+
+const BADGE = {
+  pending: 'border-amber-500/50 text-amber-300', confirmed: 'border-emerald-500/50 text-emerald-300',
+  delivered: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300',
+  rejected: 'border-red-500/50 text-red-400', cancelled: 'border-red-500/50 text-red-400',
+};
+
+function Proof({ o, onZoom }) {
+  const { t } = useLang();
+  const [url, setUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const label = t(o.payment_method === 'sham_cash' ? 'proof_label_sham' : 'proof_label_cod');
+  useEffect(() => {
+    if (!o.proof_url) return;
+    supabase.storage.from('order-proofs').createSignedUrl(o.proof_url, 3600).then(({ data, error }) => {
+      if (error) { console.error('Proof URL failed:', error); setFailed(true); } else setUrl(data.signedUrl);
+    });
+  }, [o.proof_url]);
+  if (!o.proof_url || failed) return <p className="mt-3 text-sm text-muted">{label}: {t('no_proof')}</p>;
+  return (
+    <div className="mt-3">
+      <p className="mb-1 text-sm font-semibold">{label}</p>
+      <button type="button" onClick={() => url && onZoom(url)} aria-label={`${label}: ${t('tap_enlarge')}`}
+        className="block overflow-hidden rounded-lg border border-white/15 bg-raised">
+        {url ? <img src={url} alt={label} className="h-28 w-auto max-w-full object-cover" /> : <span className="block h-28 w-40 animate-pulse" />}
+      </button>
+      <p className="mt-1 text-xs text-muted">{t('tap_enlarge')}</p>
+    </div>
   );
 }
 
 function Orders() {
   const { t, lang } = useLang();
   const [rows, setRows] = useState(null);
+  const [zoom, setZoom] = useState(null);
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200);
+    if (error) console.error('Orders query failed:', error);
     fail(error);
     setRows(data ?? []);
   }, []);
   useEffect(() => { load(); }, [load]);
   const setStatus = async (id, status) => {
     const { error } = await supabase.from('orders').update({ status }).eq('id', id);
+    if (error) console.error('Order status update failed:', error);
     if (fail(error)) return;
     setRows((r) => r.map((o) => (o.id === id ? { ...o, status } : o)));
   };
@@ -119,31 +140,41 @@ function Orders() {
             </div>
             <p className="mt-1 font-semibold">{o.customer_name}</p>
             <a href={`tel:${o.phone}`} dir="ltr" className="text-red-400 underline">{o.phone}</a>
-            <p>{o.city}: {o.address_notes}</p>
+            <p>{o.delivery_zone}: {o.address}</p>
             <ul className="my-2 border-y border-white/10 py-2">
               {o.items.map((i, k) => <li key={k}>{t('qty_size', i)}</li>)}
             </ul>
-            <p>{t('deliv_line', { fee: money(o.delivery_fee, cur, lang) })}. <b>{t('total_line', { total: money(o.total_price, cur, lang) })}</b></p>
+            <p>{t('deliv_line', { fee: money(o.delivery_fee, cur, lang) })}. <b>{t('total_line', { total: money(o.total, cur, lang) })}</b></p>
             <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${BADGE[o.status] || 'border-white/25'}`}>{t(`st_${o.status}`)}</span>
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${sham ? 'border-red-500 text-red-400' : 'border-white/25'}`}>{t(sham ? 'pay_sham' : 'pay_cod')}</span>
               {sham && o.payment_reference && <span>{t('ref_short')}: <span className="font-mono" dir="ltr">{o.payment_reference}</span></span>}
             </p>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {STATUSES.map((s) => (
-                <button key={s} onClick={() => setStatus(o.id, s)} aria-pressed={o.status === s} className="pill">{t(`st_${s}`)}</button>
-              ))}
+            <Proof o={o} onZoom={setZoom} />
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button onClick={() => setStatus(o.id, 'confirmed')} disabled={['confirmed', 'delivered'].includes(o.status)} className="btn flex-1">{t('btn_approve')}</button>
+              <button onClick={() => setStatus(o.id, 'rejected')} disabled={o.status === 'rejected'}
+                className="btn-ghost flex-1 !border-red-500/60 !text-red-400 hover:!bg-red-600 hover:!text-white disabled:pointer-events-none disabled:opacity-40">{t('btn_reject')}</button>
+              {o.status === 'confirmed' && <button onClick={() => setStatus(o.id, 'delivered')} className="btn-ghost">{t('btn_delivered')}</button>}
             </div>
           </article>
         );
       })}
+      {zoom && (
+        <div onClick={() => setZoom(null)} role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
+          <img src={zoom} alt="" className="max-h-[90vh] max-w-full rounded-lg" />
+          <button onClick={() => setZoom(null)} aria-label={t('close')} className="absolute end-4 top-4 rounded-full bg-white px-4 py-2 text-2xl leading-none text-black">×</button>
+        </div>
+      )}
     </div>
   );
 }
 
 function Products() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const cats = useCategories();
   const [rows, setRows] = useState([]);
-  const [f, setF] = useState({ name: '', description: '', price: '', currency: 'SYP', sizes: [...SIZES], in_stock: true });
+  const [f, setF] = useState({ name: '', description: '', price: '', currency: 'SYP', category_id: '', sizes: [...SIZES], in_stock: true });
   const [file, setFile] = useState(null);
   const [fileKey, setFileKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -168,7 +199,7 @@ function Products() {
       image_url = supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
     }
     const { error } = await supabase.from('products').insert({
-      ...f, price: Number(f.price), sizes: SIZES.filter((s) => f.sizes.includes(s)), image_url,
+      ...f, category_id: f.category_id || null, price: Number(f.price), sizes: SIZES.filter((s) => f.sizes.includes(s)), image_url,
     });
     setBusy(false);
     if (fail(error)) return;
@@ -190,6 +221,10 @@ function Products() {
             <option>SYP</option><option>USD</option>
           </select>
         </div>
+        <select className="field" aria-label={t('cat_label')} value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}>
+          <option value="">{t('cat_none')}</option>
+          {cats.map((c) => <option key={c.id} value={c.id}>{c[`name_${lang}`] || c.name_ar}</option>)}
+        </select>
         <div className="flex flex-wrap gap-2">
           {SIZES.map((s) => (
             <button type="button" key={s} onClick={() => toggle(s)} aria-pressed={f.sizes.includes(s)} className="pill">{s}</button>
@@ -201,13 +236,13 @@ function Products() {
         <input key={fileKey} type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full" />
         <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('add_product')}</button>
       </form>
-      {rows.map((p) => <ProductRow key={p.id} p={p} reload={load} />)}
+      {rows.map((p) => <ProductRow key={p.id} p={p} reload={load} cats={cats} />)}
     </div>
   );
 }
 
-function ProductRow({ p, reload }) {
-  const { t } = useLang();
+function ProductRow({ p, reload, cats }) {
+  const { t, lang } = useLang();
   const [price, setPrice] = useState(p.price);
   const patch = async (v) => { fail((await supabase.from('products').update(v).eq('id', p.id)).error); reload(); };
   const remove = async () => {
@@ -227,6 +262,11 @@ function ProductRow({ p, reload }) {
           <input className="field !py-2" type="number" min="0" step="any" inputMode="decimal" aria-label={t('price')} value={price} onChange={(e) => setPrice(e.target.value)} />
           <button onClick={() => patch({ price: Number(price) })} className="btn !py-2">{t('save')}</button>
         </div>
+        <select className="field !py-2" aria-label={t('cat_label')} value={p.category_id || ''}
+          onChange={(e) => patch({ category_id: e.target.value || null })}>
+          <option value="">{t('cat_none')}</option>
+          {cats.map((c) => <option key={c.id} value={c.id}>{c[`name_${lang}`] || c.name_ar}</option>)}
+        </select>
         <div className="flex gap-2">
           <button onClick={() => patch({ in_stock: !p.in_stock })} aria-pressed={!p.in_stock} className="pill flex-1">
             {p.in_stock ? t('in_stock') : t('out_stock')}
@@ -366,5 +406,141 @@ function Payments() {
       {msg && <p role="status" className={`rounded-lg border p-3 text-sm font-semibold ${msg.ok ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-300' : 'border-red-500/40 bg-red-950/40 text-red-300'}`}>{msg.text}</p>}
       <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('save')}</button>
     </form>
+  );
+}
+
+function useCategories() {
+  const [cats, setCats] = useState([]);
+  useEffect(() => {
+    supabase.from('categories').select('*').order('sort_order').order('created_at').then(({ data, error }) => {
+      fail(error);
+      setCats(data ?? []);
+    });
+  }, []);
+  return cats;
+}
+
+async function uploadCover(file) {
+  const blob = await shrink(file, 900);
+  const path = `categories/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${blob.type.split('/')[1] || 'jpg'}`;
+  const { error } = await supabase.storage.from(BUCKET).upload(path, blob, { contentType: blob.type });
+  if (error) { fail(error); return null; }
+  return supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+}
+const coverPath = (url) => url?.split(`/${BUCKET}/`)[1];
+
+function Stats() {
+  const { t } = useLang();
+  const [s, setS] = useState(null);
+  useEffect(() => {
+    (async () => {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Damascus' });
+      const res = await Promise.all([
+        supabase.from('site_stats').select('total_visits').eq('id', 1).maybeSingle(),
+        supabase.from('daily_visits').select('visits').eq('day', today).maybeSingle(),
+        supabase.from('orders').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
+        supabase.from('orders').select('*', { count: 'exact', head: true }),
+      ]);
+      res.forEach((r) => { if (r.error) console.error('Stats query failed:', r.error); });
+      setS({ visits: res[0].data?.total_visits ?? 0, today: res[1].data?.visits ?? 0, pending: res[2].count ?? 0, orders: res[3].count ?? 0 });
+    })();
+  }, []);
+  const cells = [['stat_visits', 'visits'], ['stat_today', 'today'], ['stat_pending', 'pending'], ['stat_orders', 'orders']];
+  return (
+    <dl className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {cells.map(([label, k]) => (
+        <div key={k} className="card p-3">
+          <dt className="text-xs text-muted">{t(label)}</dt>
+          <dd className="font-display text-2xl font-extrabold" dir="ltr" style={{ textAlign: 'start' }}>{s ? Number(s[k]).toLocaleString('en-US') : '–'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Categories() {
+  const { t } = useLang();
+  const [rows, setRows] = useState([]);
+  const [f, setF] = useState({ name_ar: '', name_en: '' });
+  const [file, setFile] = useState(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from('categories').select('*').order('sort_order').order('created_at');
+    fail(error);
+    setRows(data ?? []);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  async function add(e) {
+    e.preventDefault();
+    setBusy(true);
+    const image_url = file ? await uploadCover(file) : null;
+    if (file && !image_url) return setBusy(false);
+    const { error } = await supabase.from('categories').insert({ name_ar: f.name_ar.trim(), name_en: f.name_en.trim(), image_url });
+    setBusy(false);
+    if (fail(error)) return;
+    setF({ name_ar: '', name_en: '' });
+    setFile(null);
+    setFileKey((k) => k + 1);
+    load();
+  }
+  return (
+    <div className="space-y-4">
+      <form onSubmit={add} className="card space-y-3 p-4">
+        <h2 className="font-display text-lg font-extrabold">{t('cat_add')}</h2>
+        <input className="field" dir="rtl" placeholder={t('cat_name_ar')} required value={f.name_ar} onChange={(e) => setF({ ...f, name_ar: e.target.value })} />
+        <input className="field" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('cat_name_en')} required value={f.name_en} onChange={(e) => setF({ ...f, name_en: e.target.value })} />
+        <label className="block space-y-1"><span className="text-sm font-semibold">{t('cat_image')}</span>
+          <input key={fileKey} type="file" accept="image/*" onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full" /></label>
+        <button disabled={busy} className="btn w-full">{busy ? t('saving') : t('cat_add')}</button>
+      </form>
+      {rows.length === 0 && <p>{t('no_categories')}</p>}
+      {rows.map((c) => <CategoryRow key={c.id} c={c} reload={load} />)}
+    </div>
+  );
+}
+
+function CategoryRow({ c, reload }) {
+  const { t } = useLang();
+  const [ar, setAr] = useState(c.name_ar);
+  const [en, setEn] = useState(c.name_en);
+  const [file, setFile] = useState(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    let image_url = c.image_url;
+    if (file) { image_url = await uploadCover(file); if (!image_url) return setBusy(false); }
+    const { error } = await supabase.from('categories').update({ name_ar: ar.trim(), name_en: en.trim(), image_url }).eq('id', c.id);
+    setBusy(false);
+    if (fail(error)) return;
+    if (file && c.image_url) { const old = coverPath(c.image_url); if (old) await supabase.storage.from(BUCKET).remove([old]); }
+    setFile(null);
+    setFileKey((k) => k + 1);
+    reload();
+  };
+  const remove = async () => {
+    if (!confirm(t('confirm_del', { name: c.name_ar }))) return;
+    const { error } = await supabase.from('categories').delete().eq('id', c.id);
+    if (fail(error)) return;
+    const old = coverPath(c.image_url);
+    if (old) await supabase.storage.from(BUCKET).remove([old]);
+    reload();
+  };
+  return (
+    <article className="card flex gap-3 p-3">
+      <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-raised">
+        {c.image_url && <img src={c.image_url} alt="" className="h-full w-full object-cover" />}
+      </div>
+      <div className="min-w-0 flex-1 space-y-2">
+        <input className="field !py-2" dir="rtl" aria-label={t('cat_name_ar')} value={ar} onChange={(e) => setAr(e.target.value)} />
+        <input className="field !py-2" dir="ltr" style={{ textAlign: 'start' }} aria-label={t('cat_name_en')} value={en} onChange={(e) => setEn(e.target.value)} />
+        <input key={fileKey} type="file" accept="image/*" aria-label={t('cat_replace')} onChange={(e) => setFile(e.target.files[0] || null)} className="block w-full text-sm" />
+        <div className="flex gap-2">
+          <button onClick={save} disabled={busy} className="btn flex-1 !py-2">{busy ? t('saving') : t('save')}</button>
+          <button onClick={remove} className="btn-ghost !py-1.5">{t('del')}</button>
+        </div>
+      </div>
+    </article>
   );
 }
