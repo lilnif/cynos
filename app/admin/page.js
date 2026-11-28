@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
@@ -111,6 +111,8 @@ function Orders() {
   const { t, lang } = useLang();
   const [rows, setRows] = useState(null);
   const [zoom, setZoom] = useState(null);
+  const [summary, setSummary] = useState({});
+  const [chatFor, setChatFor] = useState(null);
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(200);
     if (error) console.error('Orders query failed:', error);
@@ -118,6 +120,21 @@ function Orders() {
     setRows(data ?? []);
   }, []);
   useEffect(() => { load(); }, [load]);
+  const loadMsgs = useCallback(async () => {
+    const { data, error } = await supabase.from('order_messages').select('order_id, sender_role, created_at').order('created_at', { ascending: false }).limit(3000);
+    if (error) return console.error('Message summary failed:', error);
+    const map = {};
+    for (const x of data) {
+      if (!map[x.order_id]) map[x.order_id] = { count: 0, last: x.sender_role };
+      map[x.order_id].count += 1;
+    }
+    setSummary(map);
+  }, []);
+  useEffect(() => {
+    loadMsgs();
+    const id = setInterval(() => { if (document.visibilityState === 'visible') loadMsgs(); }, 20000);
+    return () => clearInterval(id);
+  }, [loadMsgs]);
   const setStatus = async (id, status) => {
     const { error } = await supabase.from('orders').update({ status }).eq('id', id);
     if (error) console.error('Order status update failed:', error);
@@ -127,11 +144,13 @@ function Orders() {
   if (!rows) return <p>{t('loading')}</p>;
   return (
     <div className="space-y-3">
-      <button onClick={load} className="underline">{t('refresh')}</button>
+      <button onClick={() => { load(); loadMsgs(); }} className="underline">{t('refresh')}</button>
       {rows.length === 0 && <p>{t('no_orders')}</p>}
       {rows.map((o) => {
         const cur = o.items[0]?.currency;
         const sham = o.payment_method === 'sham_cash';
+        const sm = summary[o.id];
+        const needsReply = sm?.last === 'customer';
         return (
           <article key={o.id} className="card p-3.5">
             <div className="flex items-center justify-between gap-2 text-sm">
@@ -149,17 +168,24 @@ function Orders() {
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${BADGE[o.status] || 'border-white/25'}`}>{t(`st_${o.status}`)}</span>
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${sham ? 'border-red-500 text-red-400' : 'border-white/25'}`}>{t(sham ? 'pay_sham' : 'pay_cod')}</span>
               {sham && o.payment_reference && <span>{t('ref_short')}: <span className="font-mono" dir="ltr">{o.payment_reference}</span></span>}
+              {needsReply && <span className="rounded-full border border-red-500/50 px-2.5 py-0.5 font-semibold text-red-400">{t('chat_needs_reply')}</span>}
             </p>
             <Proof o={o} onZoom={setZoom} />
             <div className="mt-4 flex flex-wrap gap-2">
               <button onClick={() => setStatus(o.id, 'confirmed')} disabled={['confirmed', 'delivered'].includes(o.status)} className="btn flex-1">{t('btn_approve')}</button>
               <button onClick={() => setStatus(o.id, 'rejected')} disabled={o.status === 'rejected'}
                 className="btn-ghost flex-1 !border-red-500/60 !text-red-400 hover:!bg-red-600 hover:!text-white disabled:pointer-events-none disabled:opacity-40">{t('btn_reject')}</button>
+              <button onClick={() => setChatFor(o)} className="btn-ghost relative">
+                {t('chat_admin_btn')}
+                {sm?.count > 0 && <span className="ms-2 rounded-full bg-white/15 px-2 text-xs">{sm.count}</span>}
+                {needsReply && <span aria-hidden="true" className="absolute -end-1 -top-1 h-3 w-3 rounded-full bg-red-500 ring-2 ring-surface" />}
+              </button>
               {o.status === 'confirmed' && <button onClick={() => setStatus(o.id, 'delivered')} className="btn-ghost">{t('btn_delivered')}</button>}
             </div>
           </article>
         );
       })}
+      {chatFor && <AdminChat order={chatFor} onClose={() => { setChatFor(null); loadMsgs(); }} />}
       {zoom && (
         <div onClick={() => setZoom(null)} role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4">
           <img src={zoom} alt="" className="max-h-[90vh] max-w-full rounded-lg" />
@@ -542,5 +568,69 @@ function CategoryRow({ c, reload }) {
         </div>
       </div>
     </article>
+  );
+}
+
+function AdminChat({ order, onClose }) {
+  const { t, lang } = useLang();
+  const [msgs, setMsgs] = useState([]);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const endRef = useRef(null);
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from('order_messages').select('*').eq('order_id', order.id).order('created_at');
+    if (error) return console.error('Chat load failed:', error);
+    setMsgs(data ?? []);
+  }, [order.id]);
+  useEffect(() => {
+    load();
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 6000);
+    return () => clearInterval(id);
+  }, [load]);
+  useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [msgs.length]);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  async function send(e) {
+    e.preventDefault();
+    const message = text.trim();
+    if (!message || sending) return;
+    setSending(true);
+    const { error } = await supabase.from('order_messages').insert({ order_id: order.id, sender_role: 'admin', message });
+    setSending(false);
+    if (error) { console.error('Chat send failed:', error); fail(error); return; }
+    setText('');
+    load();
+  }
+  const when = (d) => new Date(d).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : undefined, { dateStyle: 'short', timeStyle: 'short' });
+  return (
+    <div className="fixed inset-0 z-50">
+      <div onClick={onClose} className="absolute inset-0 bg-black/70" />
+      <aside role="dialog" aria-modal="true" className="absolute end-0 top-0 flex h-full w-full max-w-md flex-col border-s border-white/10 bg-base shadow-2xl shadow-black">
+        <div className="flex items-start justify-between gap-3 border-b border-white/10 p-4">
+          <div>
+            <h2 className="font-display text-lg font-extrabold">{t('chat_admin_title', { ref: `#${order.id.slice(0, 8).toUpperCase()}` })}</h2>
+            <p className="text-sm text-muted">{order.customer_name} · <a href={`tel:${order.phone}`} dir="ltr" className="text-red-400 underline">{order.phone}</a></p>
+          </div>
+          <button onClick={onClose} aria-label={t('close')} className="rounded-full px-3 py-1 text-2xl leading-none transition hover:bg-white/10">×</button>
+        </div>
+        <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
+          {msgs.length === 0 && <p className="m-auto text-center text-sm text-muted">{t('chat_admin_empty')}</p>}
+          {msgs.map((x) => (
+            <div key={x.id} className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${x.sender_role === 'admin' ? 'self-end bg-red-600 text-white' : 'self-start border border-white/10 bg-raised'}`}>
+              <p className="mb-0.5 text-[11px] opacity-70">{x.sender_role === 'admin' ? t('chat_you') : order.customer_name} · {when(x.created_at)}</p>
+              <p className="whitespace-pre-wrap break-words">{x.message}</p>
+            </div>
+          ))}
+          <div ref={endRef} />
+        </div>
+        <form onSubmit={send} className="flex gap-2 border-t border-white/10 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <input className="field !py-2.5" maxLength={1000} placeholder={t('chat_admin_ph')} value={text} onChange={(e) => setText(e.target.value)} />
+          <button disabled={sending || !text.trim()} className="btn !px-4">{t('chat_send')}</button>
+        </form>
+      </aside>
+    </div>
   );
 }
