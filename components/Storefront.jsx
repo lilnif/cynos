@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { money } from '@/lib/i18n';
 import { LangSwitch, useLang } from '@/components/LangProvider';
@@ -7,6 +7,229 @@ import Logo from '@/components/Logo';
 import { shrink } from '@/lib/image';
 
 const SIZES = ['S', 'M', 'L', 'XL', '2XL'];
+
+const REC_KEY = 'vibe-track';
+const readRecents = () => { try { return JSON.parse(localStorage.getItem(REC_KEY)) || []; } catch { return []; } };
+const remember = (id, phone) => {
+  try {
+    const r = [{ id, phone }, ...readRecents().filter((x) => x.id !== id)].slice(0, 5);
+    localStorage.setItem(REC_KEY, JSON.stringify(r));
+  } catch {}
+};
+const shortId = (id) => id.slice(0, 8).toUpperCase();
+
+const TrackIcon = () => (
+  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 7l9-4 9 4-9 4-9-4Z" /><path d="M3 7v10l9 4 9-4V7" /><path d="M12 11v10" />
+  </svg>
+);
+
+function Timeline({ status }) {
+  const { t } = useLang();
+  if (status === 'rejected' || status === 'cancelled') {
+    return <p className="rounded-xl border border-red-500/40 bg-red-950/30 p-3 font-semibold text-red-300">{t(`st_${status}`)}</p>;
+  }
+  const steps = ['pending', 'confirmed', 'delivered'];
+  const at = steps.indexOf(status);
+  return (
+    <ol className="flex items-start" aria-label={t('status')}>
+      {steps.map((s, i) => (
+        <li key={s} aria-current={i === at ? 'step' : undefined} className="relative flex flex-1 flex-col items-center gap-1.5 text-center text-xs">
+          {i > 0 && <span className={`absolute -start-1/2 top-3 h-0.5 w-full ${i <= at ? 'bg-red-600' : 'bg-white/15'}`} />}
+          <span className={`relative z-10 flex h-6 w-6 items-center justify-center rounded-full border-2 text-[11px] font-bold ${i <= at ? 'border-red-600 bg-red-600 text-white' : 'border-white/25 bg-base text-muted'}`}>{i < at ? '✓' : i + 1}</span>
+          <span className={i <= at ? 'font-semibold text-fg' : 'text-muted'}>{t(`st_${s}`)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Tracker({ open, prefill, onClose }) {
+  const { t, lang } = useLang();
+  const m = (n, c) => money(n, c, lang);
+  const [form, setForm] = useState({ code: '', phone: '' });
+  const [target, setTarget] = useState(null);
+  const [order, setOrder] = useState(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [chat, setChat] = useState(false);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [chatErr, setChatErr] = useState('');
+  const [seen, setSeen] = useState(0);
+  const [recents, setRecents] = useState([]);
+  const endRef = useRef(null);
+
+  const load = useCallback(async (tg, silent = false) => {
+    if (!silent) setBusy(true);
+    const { data, error } = await supabase.rpc('get_customer_order', { p_order_id: tg.id, p_phone: tg.phone });
+    if (!silent) setBusy(false);
+    if (error) {
+      console.error('Order lookup failed:', { message: error.message, details: error.details, hint: error.hint, code: error.code });
+      if (!silent) setErr(t('err_track'));
+      return;
+    }
+    if (!data) { if (!silent) { setErr(t('err_track_nf')); setOrder(null); } return; }
+    setErr('');
+    setOrder(data);
+    if (!silent) remember(tg.id, tg.phone);
+  }, [t]);
+
+  useEffect(() => {
+    if (!open) return;
+    const r = readRecents();
+    setRecents(r); setErr(''); setChat(false); setChatErr(''); setOrder(null);
+    const first = prefill || r[0] || null;
+    setTarget(first);
+    if (first) load(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, prefill]);
+
+  useEffect(() => {
+    if (!open || !target) return;
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load(target, true); }, 8000);
+    return () => clearInterval(id);
+  }, [open, target, load]);
+
+  const msgs = order?.messages || [];
+  const adminCount = msgs.filter((x) => x.sender_role === 'admin').length;
+  const unread = !chat && adminCount > seen;
+  useEffect(() => {
+    if (!order) return;
+    try { setSeen(Number(localStorage.getItem(`vibe-seen-${order.id}`)) || 0); } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order?.id]);
+  useEffect(() => {
+    if (!chat || !order) return;
+    setSeen(adminCount);
+    try { localStorage.setItem(`vibe-seen-${order.id}`, String(adminCount)); } catch {}
+    endRef.current?.scrollIntoView({ block: 'end' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chat, adminCount, msgs.length, order?.id]);
+
+  async function lookup(e) {
+    e.preventDefault();
+    setErr('');
+    setBusy(true);
+    const { data: id, error } = await supabase.rpc('find_order_id', { p_code: form.code.trim(), p_phone: form.phone.trim() });
+    if (error) {
+      setBusy(false);
+      console.error('Order code lookup failed:', { message: error.message, details: error.details, hint: error.hint, code: error.code });
+      return setErr(t('err_track'));
+    }
+    if (!id) { setBusy(false); return setErr(t('err_track_nf')); }
+    const tg = { id, phone: form.phone.trim() };
+    setTarget(tg);
+    await load(tg);
+    setBusy(false);
+  }
+
+  async function send(e) {
+    e.preventDefault();
+    const message = text.trim();
+    if (!message || sending || !target) return;
+    setSending(true);
+    setChatErr('');
+    const { error } = await supabase.rpc('send_customer_order_message', { p_order_id: target.id, p_phone: target.phone, p_message: message });
+    setSending(false);
+    if (error) {
+      console.error('Message send failed:', { message: error.message, details: error.details, hint: error.hint, code: error.code });
+      return setChatErr(error.message.includes('Too many') ? t('err_chat_many') : t('err_chat'));
+    }
+    setText('');
+    load(target, true);
+  }
+
+  const back = () => { setOrder(null); setTarget(null); setErr(''); setChat(false); setRecents(readRecents()); };
+  const cur = order?.items?.[0]?.currency;
+  const when = (d) => new Date(d).toLocaleString(lang === 'ar' ? 'ar-SY-u-nu-latn' : undefined, { dateStyle: 'short', timeStyle: 'short' });
+
+  return (
+    <div className={`fixed inset-0 z-50 transition-[visibility] duration-300 ${open ? 'visible' : 'invisible'}`}>
+      <div onClick={onClose} className={`absolute inset-0 bg-black/70 transition-opacity duration-300 ${open ? 'opacity-100' : 'opacity-0'}`} />
+      <aside role="dialog" aria-modal="true" aria-label={t('track_title')}
+        className={`absolute end-0 top-0 flex h-full w-full max-w-md flex-col border-s border-white/10 bg-base shadow-2xl shadow-black transition-transform duration-300 ${open ? 'translate-x-0' : 'ltr:translate-x-full rtl:-translate-x-full'}`}>
+        <div className="flex items-center justify-between border-b border-white/10 p-4">
+          <h2 className="font-display text-xl font-extrabold">{t('track_title')}</h2>
+          <button onClick={onClose} aria-label={t('close')} className="rounded-full px-3 py-1 text-2xl leading-none transition hover:bg-white/10">×</button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          {!order ? (
+            <>
+              <p className="text-muted">{t('track_hint')}</p>
+              <form onSubmit={lookup} className="space-y-3">
+                <input className="field font-mono" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('track_code')} required
+                  value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} autoComplete="off" />
+                <input className="field" type="tel" inputMode="tel" dir="ltr" style={{ textAlign: 'start' }} placeholder={t('phone')} required
+                  value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} autoComplete="tel" />
+                {err && <p role="alert" className="text-red-400">{err}</p>}
+                <button disabled={busy} className="btn w-full">{busy ? t('loading') : t('track_go')}</button>
+              </form>
+              {recents.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-sm font-semibold">{t('track_recent')}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {recents.map((r) => (
+                      <button key={r.id} type="button" onClick={() => { setTarget(r); setErr(''); load(r); }} className="pill font-mono" dir="ltr">#{shortId(r.id)}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs text-muted">{t('order_no')}</p>
+                  <p className="font-mono text-xl" dir="ltr">#{shortId(order.id)}</p>
+                </div>
+                <button onClick={() => setChat((v) => !v)} aria-expanded={chat} className="btn-ghost relative !py-2">
+                  {t('chat_btn')}
+                  {msgs.length > 0 && <span className="ms-2 rounded-full bg-white/15 px-2 text-xs">{msgs.length}</span>}
+                  {unread && <span role="status" aria-label={t('chat_new')} className="absolute -end-1 -top-1 h-3 w-3 rounded-full bg-red-500 ring-2 ring-base" />}
+                </button>
+              </div>
+
+              <Timeline status={order.status} />
+
+              {chat && (
+                <section className="card flex flex-col" aria-label={t('chat_btn')}>
+                  <div className="flex max-h-72 min-h-32 flex-col gap-2 overflow-y-auto p-3">
+                    {msgs.length === 0 && <p className="m-auto text-center text-sm text-muted">{t('chat_empty')}</p>}
+                    {msgs.map((x) => (
+                      <div key={x.id} className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${x.sender_role === 'customer' ? 'self-end bg-red-600 text-white' : 'self-start border border-white/10 bg-raised'}`}>
+                        <p className="mb-0.5 text-[11px] opacity-70">{x.sender_role === 'customer' ? t('chat_you') : t('chat_store')} · {when(x.created_at)}</p>
+                        <p className="whitespace-pre-wrap break-words">{x.message}</p>
+                      </div>
+                    ))}
+                    <div ref={endRef} />
+                  </div>
+                  <form onSubmit={send} className="flex gap-2 border-t border-white/10 p-2">
+                    <input className="field !py-2" maxLength={1000} placeholder={t('chat_ph')} value={text} onChange={(e) => setText(e.target.value)} />
+                    <button disabled={sending || !text.trim()} className="btn !px-4 !py-2">{t('chat_send')}</button>
+                  </form>
+                  {chatErr && <p role="alert" className="px-3 pb-2 text-sm text-red-400">{chatErr}</p>}
+                </section>
+              )}
+
+              <div className="card space-y-2 p-3.5 text-sm">
+                <div className="flex justify-between gap-2"><b>{order.customer_name}</b><span className="text-muted" dir="ltr">{when(order.created_at)}</span></div>
+                <p className="text-muted">{order.delivery_zone}: {order.address}</p>
+                <ul className="border-y border-white/10 py-2">{order.items.map((i, k) => <li key={k}>{t('qty_size', i)}</li>)}</ul>
+                <p className="flex justify-between"><span>{t('items')}</span><span>{m(order.items_total, cur)}</span></p>
+                <p className="flex justify-between"><span>{t('delivery')}</span><span>{m(order.delivery_fee, cur)}</span></p>
+                <p className="flex justify-between font-semibold"><span>{t('total')}</span><span>{m(order.total, cur)}</span></p>
+                <p className="flex justify-between text-muted"><span>{t('sec_payment')}</span><span>{t(order.payment_method === 'cod' ? 'pay_cod' : 'pay_sham')}</span></p>
+              </div>
+              <button onClick={back} className="underline">{t('track_other')}</button>
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
 
 export default function Storefront({ products, zones, payment, categories = [] }) {
   const { t, lang } = useLang();
@@ -28,6 +251,8 @@ export default function Storefront({ products, zones, payment, categories = [] }
   const [cat, setCat] = useState('');
   const [proof, setProof] = useState(null);
   const [proofKey, setProofKey] = useState(0);
+  const [track, setTrack] = useState({ open: false, prefill: null });
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const methods = [payment?.sham_cash_enabled && 'sham_cash', (payment ? payment.cod_enabled : true) && 'cod'].filter(Boolean);
   const active = methods.includes(method) ? method : methods.includes('cod') ? 'cod' : methods[0] || '';
@@ -47,18 +272,21 @@ export default function Storefront({ products, zones, payment, categories = [] }
   const del = (i) => setCart((c) => c.filter((_, n) => n !== i));
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') { setZoom(false); setOpen(false); } };
+    const onKey = (e) => { if (e.key === 'Escape') { setZoom(false); setOpen(false); setTrack((x) => ({ ...x, open: false })); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   useEffect(() => {
-    document.body.style.overflow = open ? 'hidden' : '';
+    document.body.style.overflow = open || track.open ? 'hidden' : '';
     return () => { document.body.style.overflow = ''; };
-  }, [open]);
+  }, [open, track.open]);
 
   const proofUrl = useMemo(() => (proof ? URL.createObjectURL(proof) : null), [proof]);
   useEffect(() => () => { if (proofUrl) URL.revokeObjectURL(proofUrl); }, [proofUrl]);
   const clearProof = () => { setProof(null); setProofKey((n) => n + 1); };
+  const openTrack = (prefill = null) => setTrack({ open: true, prefill });
+  const copyCode = (code) =>
+    navigator.clipboard?.writeText(code).then(() => { setCopiedCode(true); setTimeout(() => setCopiedCode(false), 1800); });
 
   // Count one visit per browser session (refreshing does not add more).
   useEffect(() => {
@@ -124,6 +352,7 @@ export default function Storefront({ products, zones, payment, categories = [] }
           : msg.includes('Proof') ? t('err_proof') : t('err_generic'));
       }
       setDone({ id, items, fee, cur, total, city: zone.city_name, method: active, phone: form.phone.trim() });
+      remember(id, form.phone.trim());
       setCart([]);
       clearProof();
     } catch (e2) {
@@ -141,6 +370,7 @@ export default function Storefront({ products, zones, payment, categories = [] }
           <Logo />
           <div className="flex items-center gap-2">
             <LangSwitch />
+            <button onClick={() => openTrack()} className="btn-ghost hidden !rounded-full !py-2 sm:inline-flex sm:gap-2"><TrackIcon />{t('track_btn')}</button>
             <button onClick={() => setOpen(true)} aria-label={t('cart')}
               className="relative flex h-11 min-w-11 items-center justify-center gap-2 rounded-full bg-red-600 font-semibold text-white transition hover:bg-red-500 hover:shadow-glow md:px-5">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 7h12l-1 13H7L6 7Z" /><path d="M9 7a3 3 0 0 1 6 0" /></svg>
@@ -149,6 +379,7 @@ export default function Storefront({ products, zones, payment, categories = [] }
             </button>
           </div>
         </div>
+        <button onClick={() => openTrack()} className="flex w-full items-center justify-center gap-2 border-t border-white/10 py-2 text-sm font-semibold text-muted transition hover:text-fg sm:hidden"><TrackIcon />{t('track_btn')}</button>
       </header>
 
       <section className="mx-auto max-w-7xl px-4 pb-6 pt-10 md:px-8 md:pt-20">
@@ -245,7 +476,11 @@ export default function Storefront({ products, zones, payment, categories = [] }
               <h3 className="font-display text-2xl font-extrabold">{t('done_title')}</h3>
               <div>
                 <p className="text-sm text-muted">{t('order_no')}</p>
-                <p className="font-mono text-2xl" dir="ltr" style={{ textAlign: 'start' }}>#{done.id.slice(0, 8).toUpperCase()}</p>
+                <div className="flex items-center gap-3">
+                  <p className="font-mono text-2xl" dir="ltr">#{shortId(done.id)}</p>
+                  <button type="button" onClick={() => copyCode(shortId(done.id))} className="btn-ghost !px-3 !py-1.5 text-sm">{copiedCode ? t('copied') : t('copy')}</button>
+                </div>
+                <p className="mt-1 text-xs text-muted">{t('track_keep')}</p>
               </div>
               <p>{t(done.method === 'cod' ? 'done_note_cod' : 'done_note_sham', { phone: done.phone })}</p>
               <div className="card space-y-2 p-3.5 text-sm">
@@ -255,7 +490,8 @@ export default function Storefront({ products, zones, payment, categories = [] }
                 <p className="flex justify-between text-muted"><span>{t('sec_payment')}</span><span>{t(done.method === 'cod' ? 'pay_cod' : 'pay_sham')}</span></p>
                 <p className="flex items-center justify-between text-muted"><span>{t('status')}</span><span className="rounded-full border border-red-500/40 px-2.5 py-0.5 text-red-400">{t('st_pending')}</span></p>
               </div>
-              <button onClick={() => { setDone(null); setOpen(false); }} className="btn w-full">{t('keep')}</button>
+              <button onClick={() => { const p = { id: done.id, phone: done.phone }; setDone(null); setOpen(false); openTrack(p); }} className="btn w-full">{t('track_btn')}</button>
+              <button onClick={() => { setDone(null); setOpen(false); }} className="btn-ghost w-full">{t('keep')}</button>
             </div>
           ) : cart.length === 0 ? (
             <p className="p-4">{t('cart_empty')}</p>
@@ -372,6 +608,8 @@ export default function Storefront({ products, zones, payment, categories = [] }
           )}
         </aside>
       </div>
+
+      <Tracker open={track.open} prefill={track.prefill} onClose={() => setTrack((x) => ({ ...x, open: false }))} />
 
       {zoom && qr && (
         <div onClick={() => setZoom(false)} role="dialog" aria-modal="true" aria-label={t('qr_alt')}
